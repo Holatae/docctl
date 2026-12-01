@@ -558,7 +558,7 @@ func (m mainModel) updateSelectKeyForSeal(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m.activeForm.State == huh.StateCompleted {
 		selectedFP := m.activeForm.GetString("key")
 		for _, k := range m.availableKeys {
-			if k.ShortFP == selectedFP {
+			if k.Fingerprint == selectedFP {
 				m.selectedKeyMeta = k
 				break
 			}
@@ -744,10 +744,10 @@ func (m mainModel) updateExportPublicKey(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	if m.activeForm.State == huh.StateCompleted {
-		shortFP := m.activeForm.GetString("key")
+		selectedFP := m.activeForm.GetString("key")
 		var meta keys.KeyMeta
 		for _, k := range m.availableKeys {
-			if k.ShortFP == shortFP {
+			if k.Fingerprint == selectedFP {
 				meta = k
 				break
 			}
@@ -780,14 +780,14 @@ func (m mainModel) updateGenerateKeyContract(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	if m.activeForm.State == huh.StateCompleted {
-		shortFP := m.activeForm.GetString("key")
+		selectedFP := m.activeForm.GetString("key")
 		keyDir := m.activeForm.GetString("key_dir")
 		if keyDir == "" {
 			keyDir = "[NYCKELKATALOG URL]"
 		}
 		var meta keys.KeyMeta
 		for _, k := range m.availableKeys {
-			if k.ShortFP == shortFP {
+			if k.Fingerprint == selectedFP {
 				meta = k
 				break
 			}

@@ -58,8 +58,8 @@ func createKeyManagementMenuForm() *huh.Form {
 func createKeySelectionForActionForm(allKeys []keys.KeyMeta, title string) *huh.Form {
 	var options []huh.Option[string]
 	for _, k := range allKeys {
-		label := fmt.Sprintf("[%s] %s (%s) FP:%s", k.OrgID, k.Name, k.Label, k.ShortFP)
-		options = append(options, huh.NewOption(label, k.ShortFP))
+		label := fmt.Sprintf("[%s] %s (%s) FP:%s", k.OrgID, k.Name, k.Label, keys.FormatFingerprint(k.Fingerprint))
+		options = append(options, huh.NewOption(label, k.Fingerprint))
 	}
 	return huh.NewForm(
 		huh.NewGroup(
@@ -71,8 +71,8 @@ func createKeySelectionForActionForm(allKeys []keys.KeyMeta, title string) *huh.
 func createKeyContractForm(allKeys []keys.KeyMeta) *huh.Form {
 	var options []huh.Option[string]
 	for _, k := range allKeys {
-		label := fmt.Sprintf("[%s] %s (%s) FP:%s", k.OrgID, k.Name, k.Label, k.ShortFP)
-		options = append(options, huh.NewOption(label, k.ShortFP))
+		label := fmt.Sprintf("[%s] %s (%s) FP:%s", k.OrgID, k.Name, k.Label, keys.FormatFingerprint(k.Fingerprint))
+		options = append(options, huh.NewOption(label, k.Fingerprint))
 	}
 	return huh.NewForm(
 		huh.NewGroup(
@@ -106,9 +106,9 @@ func createKeyListForm(allKeys []keys.KeyMeta) *huh.Form {
 	var options []huh.Option[string]
 	for _, k := range allKeys {
 		label := fmt.Sprintf("[%s] %s (%s) – %s  FP:%s  Skapad:%s",
-			k.OrgID, k.Name, k.Label, k.Email, k.ShortFP,
+			k.OrgID, k.Name, k.Label, k.Email, keys.FormatFingerprint(k.Fingerprint),
 			k.Created.Format("2006-01-02"))
-		options = append(options, huh.NewOption(label, k.ShortFP))
+		options = append(options, huh.NewOption(label, k.Fingerprint))
 	}
 	options = append(options, huh.NewOption("⬅️ Tillbaka", "back"))
 	return huh.NewForm(
@@ -121,8 +121,8 @@ func createKeyListForm(allKeys []keys.KeyMeta) *huh.Form {
 func createKeySelectionForm(orgKeys []keys.KeyMeta) *huh.Form {
 	var options []huh.Option[string]
 	for _, k := range orgKeys {
-		label := fmt.Sprintf("%s (%s) – %s [%s]", k.Name, k.Label, k.Email, k.ShortFP)
-		options = append(options, huh.NewOption(label, k.ShortFP))
+		label := fmt.Sprintf("%s (%s) – %s [%s]", k.Name, k.Label, k.Email, keys.FormatFingerprint(k.Fingerprint))
+		options = append(options, huh.NewOption(label, k.Fingerprint))
 	}
 	return huh.NewForm(
 		huh.NewGroup(

@@ -43,6 +43,30 @@ func ExportPublicKey(keyFilePath, outputPath string) error {
 	return w.Close()
 }
 
+type typstInput struct{ key, value string }
+
+// keyContractInputs returnerar fälten i nyckelkontraktet. De skickas som data
+// (sys.inputs) i stället för att klistras in i Typst-koden, så att tecken som
+// ", ], # eller @ aldrig tolkas som kod.
+func keyContractInputs(meta keys.KeyMeta, orgName, orgNumber, keyDirURL string) []typstInput {
+	giltigTill := "Inget utgångsdatum"
+	if meta.ExpiresAt != nil {
+		giltigTill = meta.ExpiresAt.Format("2006-01-02")
+	}
+	return []typstInput{
+		{"org_namn", orgName},
+		{"org_nummer", orgNumber},
+		{"namn", meta.Name},
+		{"etikett", meta.Label},
+		{"email", meta.Email},
+		// Hela fingeravtrycket: ett kort 32-bitars ID går att kollidera.
+		{"fingeravtryck", keys.FormatFingerprint(meta.Fingerprint)},
+		{"skapad", meta.Created.Format("2006-01-02")},
+		{"giltig_till", giltigTill},
+		{"nyckel_katalog", keyDirURL},
+	}
+}
+
 // GenerateKeyContract skapar ett PDF-nyckelkontrakt för den angivna nyckeln.
 // Kontraktet sparas till .keys/{OrgID}_{FP}_kontrakt.pdf och sökvägen returneras.
 func GenerateKeyContract(projectRoot string, meta keys.KeyMeta, orgName, orgNumber, keyDirURL string) (string, error) {
@@ -51,24 +75,7 @@ func GenerateKeyContract(projectRoot string, meta keys.KeyMeta, orgName, orgNumb
 		return "", fmt.Errorf("kunde inte läsa kontraktsmall: %w", err)
 	}
 
-	giltigTill := "Inget utgångsdatum"
-	if meta.ExpiresAt != nil {
-		giltigTill = meta.ExpiresAt.Format("2006-01-02")
-	}
-
-	// Värdena skickas som data (sys.inputs) i stället för att klistras in i
-	// Typst-koden, så att tecken som ", ], # eller @ aldrig tolkas som kod.
-	inputs := []struct{ key, value string }{
-		{"org_namn", orgName},
-		{"org_nummer", orgNumber},
-		{"namn", meta.Name},
-		{"etikett", meta.Label},
-		{"email", meta.Email},
-		{"fingeravtryck", meta.ShortFP},
-		{"skapad", meta.Created.Format("2006-01-02")},
-		{"giltig_till", giltigTill},
-		{"nyckel_katalog", keyDirURL},
-	}
+	inputs := keyContractInputs(meta, orgName, orgNumber, keyDirURL)
 
 	// Mallen måste ligga bredvid karna.typ för att Typst-importen ska fungera.
 	// En unik fil gör att samtidiga körningar inte skriver över varandra.

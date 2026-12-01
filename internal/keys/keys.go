@@ -2,6 +2,7 @@ package keys
 
 import (
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,7 +15,13 @@ import (
 )
 
 type KeyMeta struct {
-	OrgID     string
+	OrgID string
+	// Fingerprint är hela fingeravtrycket (40 hex-tecken för v4-nycklar).
+	// Det är det som identifierar nyckeln och som ska stå i nyckelkontraktet.
+	Fingerprint string
+	// ShortFP är de sista 8 hex-tecknen (32 bitar). Det används i filnamn och
+	// som komplement i gränssnittet, men går att kollidera och får aldrig
+	// ensamt identifiera en nyckel.
 	ShortFP   string
 	Name      string
 	Label     string
@@ -26,6 +33,24 @@ type KeyMeta struct {
 
 func KeysDir(projectRoot string) string {
 	return filepath.Join(projectRoot, ".keys")
+}
+
+func fullFingerprint(fp []byte) string {
+	return strings.ToUpper(hex.EncodeToString(fp))
+}
+
+// FormatFingerprint delar upp ett fingeravtryck i block om fyra tecken,
+// t.ex. "B45B 6781 8018 218A …", som gpg visar det.
+func FormatFingerprint(fp string) string {
+	var blocks []string
+	for len(fp) > 4 {
+		blocks = append(blocks, fp[:4])
+		fp = fp[4:]
+	}
+	if fp != "" {
+		blocks = append(blocks, fp)
+	}
+	return strings.Join(blocks, " ")
 }
 
 func shortFingerprint(fp []byte) string {
@@ -62,8 +87,18 @@ func GenerateKey(projectRoot, orgID, name, label, email string, pin []byte, expi
 	revSig := entity.Revocations[0]
 	entity.Revocations = nil // Rensa så certifikatet inte bäddas in i nyckelfilen
 
+	// Filnamnen bygger på det korta fingeravtrycket. O_EXCL ser till att en
+	// befintlig nyckel aldrig skrivs över om två nycklar skulle få samma.
+	keyPath := filepath.Join(keysDir, fmt.Sprintf("%s_%s.asc", orgID, shortFP))
+	if _, err := os.Stat(keyPath); err == nil {
+		return "", fmt.Errorf("det finns redan en nyckel med det korta fingeravtrycket %s, försök igen", shortFP)
+	}
+
 	revPath := filepath.Join(keysDir, fmt.Sprintf("%s_%s_REVOKE.asc", orgID, shortFP))
-	fRev, err := os.OpenFile(revPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	fRev, err := os.OpenFile(revPath, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
+	if errors.Is(err, os.ErrExist) {
+		return "", fmt.Errorf("det finns redan ett återkallningscertifikat med det korta fingeravtrycket %s, försök igen", shortFP)
+	}
 	if err != nil {
 		return "", fmt.Errorf("kunde inte skapa återkallningsfil: %w", err)
 	}
@@ -92,8 +127,10 @@ func GenerateKey(projectRoot, orgID, name, label, email string, pin []byte, expi
 		}
 	}
 
-	keyPath := filepath.Join(keysDir, fmt.Sprintf("%s_%s.asc", orgID, shortFP))
-	f, err := os.OpenFile(keyPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	f, err := os.OpenFile(keyPath, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
+	if errors.Is(err, os.ErrExist) {
+		return "", fmt.Errorf("det finns redan en nyckel med det korta fingeravtrycket %s, försök igen", shortFP)
+	}
 	if err != nil {
 		return "", fmt.Errorf("kunde inte skapa nyckelfil: %w", err)
 	}
@@ -173,10 +210,11 @@ func readKeyMeta(path string) (KeyMeta, error) {
 	}
 
 	meta := KeyMeta{
-		OrgID:    orgID,
-		ShortFP:  shortFingerprint(e.PrimaryKey.Fingerprint),
-		Created:  e.PrimaryKey.CreationTime,
-		FilePath: path,
+		OrgID:       orgID,
+		Fingerprint: fullFingerprint(e.PrimaryKey.Fingerprint),
+		ShortFP:     shortFingerprint(e.PrimaryKey.Fingerprint),
+		Created:     e.PrimaryKey.CreationTime,
+		FilePath:    path,
 	}
 
 	for _, uid := range e.Identities {
