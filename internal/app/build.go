@@ -12,49 +12,25 @@ import (
 // from source files in pathToSources.
 // force: forces the rebuilding of the documents even if the archive is Sealed
 func DoBuild(pathToSources string, force bool) (err error) {
-	kallorDir, _ := filepath.Abs(pathToSources)
+	kallorDir, err := filepath.Abs(pathToSources)
+	if err != nil {
+		return fmt.Errorf("ogiltig sökväg %s: %w", pathToSources, err)
+	}
 	motesDir := filepath.Dir(kallorDir)
 	arkivDir := filepath.Join(motesDir, "arkiv")
 	sigPath := filepath.Join(arkivDir, "ATTESTATION.md.sig")
 
+	sealed := false
 	if _, err := os.Stat(sigPath); err == nil {
 		if !force {
 			return fmt.Errorf("❌ AVSLAGET: Arkivet är förseglat! Använd --force för att skriva över")
 		}
-
-		fmt.Println("⚠️ FORCE aktivt: Raderar gamla manifest och signaturer...")
-
-		// Scarryy. Please don't do same as steam
-		if err := os.RemoveAll(arkivDir); err != nil {
-			return fmt.Errorf("could not remove arkiv directory: %w", err)
-		}
+		sealed = true
 	}
 
-	if err := os.MkdirAll(arkivDir, 0o755); err != nil {
-		return fmt.Errorf("could not create arkiv directory: %w", err)
-	}
-
-	// Kopiera bilagor innan bygget så att typst/pandoc hittar dem via relativa sökvägar
-	bilagorSrc := filepath.Join(kallorDir, "bilagor")
-	bilagorDest := filepath.Join(arkivDir, "bilagor")
-	if stat, err := os.Stat(bilagorSrc); err == nil && stat.IsDir() {
-		if err := copyDir(bilagorSrc, bilagorDest); err != nil {
-			return fmt.Errorf("kunde inte kopiera bilagor: %w", err)
-		}
-	}
-
-	curr := kallorDir
-	var projRoot string
-	for {
-		if _, err := os.Stat(filepath.Join(curr, ".tooling")); !os.IsNotExist(err) {
-			projRoot = curr
-			break
-		}
-		parent := filepath.Dir(curr)
-		if parent == curr {
-			return fmt.Errorf("❌ Hittade inte rot-mappen (.tooling)!")
-		}
-		curr = parent
+	projRoot := findProjRoot(kallorDir)
+	if projRoot == "" {
+		return fmt.Errorf("❌ Hittade inte rot-mappen (.tooling)!")
 	}
 
 	// Räkna ut Orgname
@@ -68,25 +44,37 @@ func DoBuild(pathToSources string, force bool) (err error) {
 	orgMallPath := filepath.Join(projRoot, orgName, "mallar", orgName+".typ")
 	pandocTemplate := filepath.Join(projRoot, ".tooling", "mallar", "pandoc_klister.typ")
 
-	entries, _ := os.ReadDir(kallorDir)
-	var mdFile, fodtFile, baseName string
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		if strings.HasSuffix(e.Name(), ".md") && e.Name() != "ATTESTATION.md" {
-			mdFile = filepath.Join(kallorDir, e.Name())
-			baseName = strings.TrimSuffix(e.Name(), ".md")
-			break
-		}
-		if strings.HasSuffix(e.Name(), ".fodt") {
-			fodtFile = filepath.Join(kallorDir, e.Name())
-			baseName = strings.TrimSuffix(e.Name(), ".fodt")
-		}
+	sourceFile, err := findSourceFile(kallorDir)
+	if err != nil {
+		return err
+	}
+	var mdFile, fodtFile string
+	if strings.HasSuffix(sourceFile, ".fodt") {
+		fodtFile = sourceFile
+	} else {
+		mdFile = sourceFile
+	}
+	baseName := strings.TrimSuffix(filepath.Base(sourceFile), filepath.Ext(sourceFile))
+
+	// Töm arkiv/ före varje bygge så att inaktuella filer (gamla källnamn,
+	// borttagna bilagor, filer från ett annat källformat) aldrig förseglas.
+	if sealed {
+		fmt.Println("⚠️ FORCE aktivt: Raderar gamla manifest och signaturer...")
+	}
+	if err := os.RemoveAll(arkivDir); err != nil {
+		return fmt.Errorf("could not remove arkiv directory: %w", err)
+	}
+	if err := os.MkdirAll(arkivDir, 0o755); err != nil {
+		return fmt.Errorf("could not create arkiv directory: %w", err)
 	}
 
-	if mdFile == "" && fodtFile == "" {
-		return fmt.Errorf("hittade varken .md- eller .fodt-fil i \"källor\"")
+	// Kopiera bilagor innan bygget så att typst/pandoc hittar dem via relativa sökvägar
+	bilagorSrc := filepath.Join(kallorDir, "bilagor")
+	bilagorDest := filepath.Join(arkivDir, "bilagor")
+	if stat, err := os.Stat(bilagorSrc); err == nil && stat.IsDir() {
+		if err := copyDir(bilagorSrc, bilagorDest); err != nil {
+			return fmt.Errorf("kunde inte kopiera bilagor: %w", err)
+		}
 	}
 
 	fmt.Printf("🔄 Bygger dokument för %s...\n", orgName)
@@ -198,6 +186,34 @@ func buildFODT(fodtFile, baseName, arkivDir string) error {
 
 	fmt.Println("✅ Klart! Output: ", arkivDir)
 	return nil
+}
+
+// findSourceFile returnerar den enda källfilen (.md eller .fodt) i kallorDir.
+// Finns ingen, eller fler än en, returneras ett fel i stället för att en fil
+// väljs tyst.
+func findSourceFile(kallorDir string) (string, error) {
+	entries, err := os.ReadDir(kallorDir)
+	if err != nil {
+		return "", fmt.Errorf("kunde inte läsa källmappen %s: %w", kallorDir, err)
+	}
+	var candidates []string
+	for _, e := range entries {
+		if e.IsDir() || isSystemFile(e.Name()) {
+			continue
+		}
+		name := e.Name()
+		if (strings.HasSuffix(name, ".md") && name != "ATTESTATION.md") || strings.HasSuffix(name, ".fodt") {
+			candidates = append(candidates, name)
+		}
+	}
+	switch len(candidates) {
+	case 0:
+		return "", fmt.Errorf("hittade varken .md- eller .fodt-fil i \"källor\"")
+	case 1:
+		return filepath.Join(kallorDir, candidates[0]), nil
+	default:
+		return "", fmt.Errorf("❌ Hittade flera källfiler i \"källor\": %s. Det får bara finnas en .md- eller .fodt-fil per dokument", strings.Join(candidates, ", "))
+	}
 }
 
 func copyFile(src, dst *os.File) (int64, error) {

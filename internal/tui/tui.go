@@ -61,6 +61,7 @@ const (
 	stateKeyActionResult
 	stateChooseSourceFormat
 	stateChooseFODTTemplate
+	stateCreateOrganizationError
 )
 
 type mainModel struct {
@@ -863,13 +864,40 @@ func (m mainModel) updateCreateOrganization(msg tea.Msg) (tea.Model, tea.Cmd) {
 			OrgNummer: m.activeForm.GetString("org_number"),
 		}
 		if err := app.CreateOrganization(m.cwd, newOrg.Id, newOrg.Name, newOrg.OrgNummer); err != nil {
-			return nil, nil
+			// Visa felet och låt användaren välja förening igen i stället för
+			// att returnera en nil-modell (som får Bubble Tea att krascha).
+			m.state = stateCreateOrganizationError
+			m.activeForm = createErrorResultForm("Kunde inte skapa föreningen", err.Error())
+			cmds = append(cmds, m.activeForm.Init())
+			return m, tea.Batch(cmds...)
 		}
-		*m.cfg, _ = app.LoadConfig(m.cwd)
-		m.state = stateChooseOrgForDoc
-		m.activeForm = createChooseOrgForm(m.cfg.Foreningar, "Välj förening", true)
-		cmds = append(cmds, m.activeForm.Init())
+		return m.goToChooseOrgForDoc(cmds)
 	}
+	return m, tea.Batch(cmds...)
+}
+
+func (m mainModel) updateCreateOrganizationError(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var cmds []tea.Cmd
+	m, cmd := m.stepActiveForm(msg)
+	cmds = append(cmds, cmd)
+
+	if m.activeForm.State == huh.StateCompleted {
+		return m.goToChooseOrgForDoc(cmds)
+	}
+	return m, tea.Batch(cmds...)
+}
+
+// goToChooseOrgForDoc läser om konfigurationen och visar valet av förening.
+func (m mainModel) goToChooseOrgForDoc(cmds []tea.Cmd) (tea.Model, tea.Cmd) {
+	cfg, err := app.LoadConfig(m.cwd)
+	if err != nil {
+		m.errMsg = fmt.Sprintf("Kunde inte läsa konfigurationen: %v", err)
+		return m, tea.Quit
+	}
+	*m.cfg = cfg
+	m.state = stateChooseOrgForDoc
+	m.activeForm = createChooseOrgForm(m.cfg.Foreningar, "Välj förening", true)
+	cmds = append(cmds, m.activeForm.Init())
 	return m, tea.Batch(cmds...)
 }
 
@@ -1256,6 +1284,8 @@ func (m mainModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.updateChooseSourceFormat(msg)
 	case stateChooseFODTTemplate:
 		return m.updateChooseFODTTemplate(msg)
+	case stateCreateOrganizationError:
+		return m.updateCreateOrganizationError(msg)
 	default:
 		m.errMsg = fmt.Sprintf("okänt tillstånd: %d", m.state)
 		return m, tea.Quit

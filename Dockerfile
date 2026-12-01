@@ -1,20 +1,18 @@
 FROM fedora:44
 LABEL authors="victor"
 
-# Installera GPG, Pandoc och wget (för att ladda ner Typst)
+# Byggverktyg och externa beroenden för hela pipelinen:
+#  - typst + pandoc: Markdown → PDF/HTML/DOCX
+#  - libreoffice-writer: FODT-källor (annars hoppas FODT-testerna över)
+#  - git: används av `docctl init`
+#  - gnupg: inte nödvändigt för signering (sker i Go), men användbart för
+#    interop-kontroller med `gpg --verify`
 RUN dnf copr enable claaj/typst -y
 
-RUN dnf5 update && dnf5 install -y gnupg wget pandoc go typst
+RUN dnf5 update -y && dnf5 install -y \
+        gnupg git pandoc go typst libreoffice-writer \
+    && dnf5 clean all
 
-
-
-
-
-
-# Sätt din arbetskatalog
-# Skapa en mapp för tester med fulla rättigheter (så slipper vi /tmp-bråket)
-# RUN mkdir -p /app/.gotmp && chmod 777 /app/.gotmp
-# ENV GOTMPDIR=/app/.gotmp
 WORKDIR /app
 
 COPY go.mod go.sum ./
@@ -23,6 +21,3 @@ RUN go mod download
 COPY . .
 
 CMD ["go", "test", "./...", "-v"]
-
-
-# ENTRYPOINT ["top", "-b"]
