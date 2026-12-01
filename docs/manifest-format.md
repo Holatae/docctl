@@ -195,7 +195,36 @@ oberoende av klockan hos den som förseglade:
 ots verify ATTESTATION.md.sig.ots
 ```
 
-## 8. Manuell verifiering
+## 8. Verifiering
+
+### Med docctl
+
+```bash
+docctl verify arkiv/ --fingerprint <betrott fingeravtryck>
+docctl verify Arkivpaket.zip --keyring betrodda-nycklar.asc
+```
+
+`docctl verify` (och `seal.Verify` i Go) gör följande:
+
+1. Läser `ATTESTATION.md` och `ATTESTATION.md.sig`. Saknas någon av dem
+   avbryts verifieringen.
+2. Kontrollerar signaturen mot de betrodda nycklarna (`--keyring`) eller, om
+   inga anges, mot arkivets `PUBLIC_KEY.asc`. Nyckelns giltighet bedöms vid
+   signaturens skapandetid (avsnitt 6).
+3. Jämför signerarens fullständiga fingeravtryck med `--fingerprint`. Anges
+   varken `--fingerprint` eller `--keyring` godkänns arkivet bara med en
+   tydlig varning.
+4. Kontrollerar att `signer-fingerprint` i manifestet är signerarens.
+5. Kontrollerar varje fils SHA-256 och rapporterar ändrade och saknade filer
+   samt filer som saknas i förteckningen.
+6. Kontrollerar `ATTESTATION.md.sig.ots` med `ots verify` om programmet
+   finns. Resultatet visas men påverkar inte om arkivet godkänns, eftersom
+   `ots` ofta behöver en Bitcoin-nod eller väntar på bekräftelse.
+
+Ett ZIP-arkiv verifieras utan att packas upp. Poster med osäkra namn (`..`,
+absoluta sökvägar, `\`) underkänner arkivet.
+
+### Manuellt
 
 Med en betrodd nyckel i gpg:s nyckelring:
 
@@ -212,7 +241,20 @@ arkivet inte innehåller filer som saknas i förteckningen.
 Filnamn i förteckningen är i NFC. På filsystem som lagrar namn i en annan
 normalform kan `sha256sum` rapportera att en fil saknas trots att den finns.
 
-## 9. Versionshantering
+## 9. Äldre format (version 0)
+
+Arkiv som förseglades innan formatversion 1 infördes saknar metadatablock.
+Filförteckningen består då av rader på formen
+
+```
+- `<sökväg>` (SHA-256: `<sha256>`)
+```
+
+och förseglingstiden saknar tidszon. Signatur och publik nyckel är desamma som
+i version 1. `docctl verify` kan verifiera sådana arkiv och varnar för att
+formatet är äldre. Nya arkiv skrivs alltid i den senaste versionen.
+
+## 10. Versionshantering
 
 `format-version` räknas upp när formatet ändras på ett sätt som äldre program
 inte kan hantera. Ett program FÅR INTE försöka tolka ett manifest med en

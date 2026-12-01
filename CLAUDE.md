@@ -67,12 +67,12 @@ Externa beroenden som krävs för full funktionalitet: `typst`, `pandoc`, `git`.
 
 | Paket | Ansvar |
 |---|---|
-| `main.go` | Cobra-kommandon (`init`, `build <källor>`, `seal <källor>` / `seal --dir <mapp>`, `org add`, `update-templates`), startar TUI utan argument. Kommandona använder `RunE` och fel skrivs till stderr |
+| `main.go` | Cobra-kommandon (`init`, `build <källor>`, `seal <källor>` / `seal --dir <mapp>`, `verify <arkiv|zip>`, `org add`, `update-templates`), startar TUI utan argument. Kommandona använder `RunE` och fel skrivs till stderr |
 | `internal/app` | Kärnlogik: build-pipeline, försegling, konfiguration, nyckelkontrakt, hjälpfunktioner |
 | `internal/tui` | Terminal UI — Bubble Tea state machine + Huh-formulär |
 | `internal/keys` | EdDSA-nyckelgenerering, listning och upplåsning (ProtonMail/go-crypto) |
 | `internal/assets` | Inbäddade Typst-mallar och `blank.fodt` via `embed.FS` |
-| `pkg/seal` | Publikt, fristående förseglings-API (`Seal`, `Signer`, `NewEntitySigner`, `NewGPGSigner`). Skriver aldrig till stdout |
+| `pkg/seal` | Publikt, fristående förseglings-API (`Seal`, `Verify`, `ParseManifest`, `Signer`, `NewEntitySigner`, `NewGPGSigner`). Skriver aldrig till stdout |
 
 ## Viktiga datastrukturer
 
@@ -121,6 +121,7 @@ Bilagor i `källor/bilagor/` kopieras till `arkiv/bilagor/` före kompileringen,
 ## Förseglingskedja
 
 Själva förseglingen implementeras i `pkg/seal` (`Seal`). `internal/app/seal.go` (`DoSeal`, `DoSealDir`) räknar ut arkivmappen och ZIP-sökvägen, läser `config.yaml` och låter `SealOptions.ZIP`/`OTS` (CLI-flaggorna `--zip`/`--ots`) gå före konfigurationen. Modulsökvägen är `github.com/Holatae/docctl` så att `pkg/seal` kan importeras av andra.
+
 1. Samlar in alla filer i arkivmappen (`collectFiles`). Bara förseglingsfilerna i roten, systemfiler och det som `Options.Exclude` anger utesluts. Oläsbara filer/mappar, symlänkar och filnamn som inte kan skrivas i manifestet (radbrytning, `\`, krock efter NFC-normalisering) avbryter förseglingen, så att inget utelämnas tyst
 2. Exporterar den publika nyckeln och SHA-256-hashar den och alla filer
 3. Bygger `ATTESTATION.md` och signerar det via `Signer` (go-crypto eller gpg) → `ATTESTATION.md.sig`. Manifestet har ett metadatablock (` ```docctl-manifest `, med `format-version`, `sealed-at` i RFC 3339 med tidszon, `signer-fingerprint`, `generator` och föreningsuppgifter) och en filförteckning i `sha256sum`-format (` ```sha256sums `, sökvägar med `/` i NFC). Formatet specificeras i `docs/manifest-format.md`; ändras det måste specen och `FormatVersion` uppdateras och `ParseManifest` (`pkg/seal/manifest.go`) hållas i synk
@@ -131,6 +132,16 @@ Själva förseglingen implementeras i `pkg/seal` (`Seal`). `internal/app/seal.go
 Konfigurationen läses en gång. Utanför ett arbetsutrymme (ingen `.tooling` uppåt) används `DefaultConfig()` i minnet. `LoadConfig` skriver aldrig till disk; `config.yaml` skapas av `FirstTimeRun`/`SaveConfig`.
 
 Nyckelkontrakt (PDF som binder en nyckel till en person/förening) genereras i `internal/app/keycontract.go` (`GenerateKeyContract`) från `modul_nyckelkontrakt.typ`.
+
+## Verifiering
+
+`pkg/seal/verify.go` (`Verify`, `VerifyDir`, `VerifyZIP`) läser arkivet via `io/fs`, så ZIP-filer verifieras utan uppackning. Resultatet är en `Report`; `Report.OK()` avgör om arkivet godkänns och `Warnings` påverkar inte resultatet. Viktiga regler:
+- Signaturen verifieras med `packet.Config.Time` satt till signaturens skapandetid, så nyckelns utgång/återkallelse bedöms vid signeringen (röjda nycklar underkänns alltid).
+- Utan `TrustedFingerprints`/`Keyring` kontrolleras signaturen mot arkivets egen `PUBLIC_KEY.asc` och rapporten varnar för att signeraren inte är betrodd.
+- Bara `ATTESTATION.md`, `.sig` och `.ots` i roten samt systemfiler står utanför manifestet; allt annat som saknas i manifestet rapporteras.
+- Manifest i det äldre formatet (version 0) kan fortfarande verifieras.
+
+`internal/app/verify.go` (`DoVerify`) hittar arkivet utifrån arkiv-, källor- eller mötesmappen, skriver rapporten och returnerar `ErrVerificationFailed` så att CLI:t får exit-kod 1.
 
 ## Filplatser
 
