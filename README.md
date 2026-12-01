@@ -126,8 +126,12 @@ settings:
 ./docctl seal [sökväg-till-källor]
 # Flaggor:
 #   -k, --key-file  (obligatorisk) Sökväg till krypterad nyckelfil (.asc)
-#   -p, --pin       (obligatorisk) PIN-kod för nyckeln
+#   --pin-file      Fil med PIN-koden (för skript, använd chmod 600)
 #   -f, --force     Tvinga omförsegling
+# PIN-koden frågas efter interaktivt. I skript kan den i stället läsas från
+# --pin-file eller miljövariabeln DOCCTL_PIN. Den gamla flaggan -p/--pin
+# fungerar fortfarande men är osäker: PIN-koden hamnar i skalhistoriken och
+# syns för andra användare i processlistan.
 
 # Skapa en ny förening
 ./docctl org add [id] [namn] [organisationsnummer]

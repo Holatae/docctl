@@ -42,11 +42,27 @@ var buildCmd = &cobra.Command{
 var sealCmd = &cobra.Command{
 	Use:   "seal [sökväg-till-källor]",
 	Short: "Förseglar ett byggt arkiv",
-	Args:  cobra.ExactArgs(1),
+	Long: `Förseglar ett byggt arkiv med en signeringsnyckel.
+
+PIN-koden frågas efter interaktivt. För automatisering kan den i stället
+läsas från en fil (--pin-file) eller från miljövariabeln ` + pinEnvVar + `.`,
+	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		keyFile, _ := cmd.Flags().GetString("key-file")
-		pin, _ := cmd.Flags().GetString("pin")
-		entity, err := keys.LoadAndUnlock(keyFile, []byte(pin))
+		pinFlag, _ := cmd.Flags().GetString("pin")
+		pinFile, _ := cmd.Flags().GetString("pin-file")
+		pin, err := resolvePIN(pinSource{
+			flag:    pinFlag,
+			flagSet: cmd.Flags().Changed("pin"),
+			file:    pinFile,
+			env:     os.Getenv(pinEnvVar),
+			prompt:  terminalPrompt(),
+			warn:    os.Stderr,
+		})
+		if err != nil {
+			return fmt.Errorf("❌ %w", err)
+		}
+		entity, err := keys.LoadAndUnlock(keyFile, pin)
 		if err != nil {
 			return fmt.Errorf("❌ Kunde inte ladda nyckel: %w", err)
 		}
@@ -113,9 +129,9 @@ var updateTemplatesCmd = &cobra.Command{
 
 func main() {
 	sealCmd.Flags().StringP("key-file", "k", "", "Sökväg till krypterad nyckelfil (.asc)")
-	sealCmd.Flags().StringP("pin", "p", "", "PIN-kod för nyckeln")
+	sealCmd.Flags().String("pin-file", "", "Fil som innehåller PIN-koden (för automatisering, bör ha rättigheterna 600)")
+	sealCmd.Flags().StringP("pin", "p", "", "Föråldrad och osäker: PIN-koden syns i skalhistoriken och processlistan")
 	_ = sealCmd.MarkFlagRequired("key-file")
-	_ = sealCmd.MarkFlagRequired("pin")
 	buildCmd.Flags().BoolVarP(&forceBuild, "force", "f", false, "Tvinga ombyggnad")
 	sealCmd.Flags().BoolVarP(&forceSeal, "force", "f", false, "Tvinga omförsegling")
 

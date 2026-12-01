@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/ProtonMail/go-crypto/openpgp/armor"
@@ -22,6 +23,18 @@ type KeyMeta struct {
 	Created   time.Time
 	ExpiresAt *time.Time
 	FilePath  string
+}
+
+// MinPINLength är minsta längd på PIN-koden för nya nycklar.
+const MinPINLength = 6
+
+// ValidatePIN kontrollerar att en ny PIN-kod är tillräckligt lång för att
+// skydda privatnyckeln om .keys/ skulle läcka.
+func ValidatePIN(pin string) error {
+	if utf8.RuneCountInString(pin) < MinPINLength {
+		return fmt.Errorf("PIN-koden måste vara minst %d tecken", MinPINLength)
+	}
+	return nil
 }
 
 func KeysDir(projectRoot string) string {
