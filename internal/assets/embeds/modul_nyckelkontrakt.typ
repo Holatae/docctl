@@ -1,9 +1,18 @@
 #import "karna.typ": pappers_motor
 
+// Alla uppgifter skickas in som data via `typst compile --input nyckel=värde`
+// (se GenerateKeyContract). De infogas som text och tolkas därför aldrig som
+// Typst-markup eller -kod, oavsett vilka tecken de innehåller.
+#let falt(nyckel) = sys.inputs.at(nyckel, default: "")
+#let nyckelkatalog = {
+  let url = falt("nyckel_katalog")
+  if url == "" { [–] } else { link(url) }
+}
+
 #show: pappers_motor.with(
   titel: "Nyckeldeklaration – Ensidigt åtagande för digital signering",
-  org_namn: "{{ORG_NAMN}}",
-  org_nummer: "{{ORG_NUMMER}}",
+  org_namn: falt("org_namn"),
+  org_nummer: falt("org_nummer"),
 )
 
 Undertecknad utfärdar härmed denna deklaration för att tjäna som ett varaktigt och bindande bevis
@@ -21,13 +30,13 @@ rådets förordning (EU) nr 910/2014 (eIDAS-förordningen).
   stroke: none,
   fill: (_, row) => if calc.odd(row) { luma(240) } else { white },
   inset: (x: 0.6em, y: 0.5em),
-  [*Nyckelinnehavare*], [{{NAMN}}],
-  [*Roll/Kontext*],     [{{ETIKETT}}],
-  [*E-post*],           [{{EMAIL}}],
-  [*Fingeravtryck*],       [#raw("{{FINGERAVTRYCK}}")],
-  [*Utfärdat datum*],      [{{SKAPAD}}],
-  [*Giltig till*],         [{{GILTIG_TILL}}],
-  [*Publik nyckelkatalog*],[#link("{{NYCKEL_KATALOG}}")],
+  [*Nyckelinnehavare*], [#falt("namn")],
+  [*Roll/Kontext*],     [#falt("etikett")],
+  [*E-post*],           [#falt("email")],
+  [*Fingeravtryck*],       [#raw(falt("fingeravtryck"))],
+  [*Utfärdat datum*],      [#falt("skapad")],
+  [*Giltig till*],         [#falt("giltig_till")],
+  [*Publik nyckelkatalog*],[#nyckelkatalog],
 )
 
 #v(1cm)
@@ -39,13 +48,13 @@ Genom min fysiska underskrift av detta dokument förklarar jag mig bunden till f
 #set enum(tight: false, indent: 0.5em)
 
 + *Unik koppling och exklusiv kontroll:* Den digitala nyckeln med fingeravtrycket
-  #raw("{{FINGERAVTRYCK}}") är unikt knuten till min identitet. Jag bekräftar att den privata
+  #raw(falt("fingeravtryck")) är unikt knuten till min identitet. Jag bekräftar att den privata
   nyckeln förvaras säkert under min strikta och exklusiva kontroll (skyddad via PIN-kod,
   lösenfras eller hårdvarutoken).
 
 + *Tillskrivning och ansvar:* Jag åtar mig att alla signaturer genererade med denna nyckel kan
   tillskrivas mig som upphovsman och utgör bevis för mitt samtycke till innehållet i berörda
-  handlingar. Åtagandet gäller handlingar, protokoll, beslut och dokument som rör *{{ORG_NAMN}}*.
+  handlingar. Åtagandet gäller handlingar, protokoll, beslut och dokument som rör *#falt("org_namn")*.
 
 + *Bevisbörda gentemot tredje part:* Jag är införstådd med att denna deklaration i skannat
   utförande kommer att distribueras tillsammans med de digitalt signerade dokumenten. Syftet är
@@ -60,7 +69,7 @@ Genom min fysiska underskrift av detta dokument förklarar jag mig bunden till f
   ovan under "Giltig till", eller tills dess att mitt återkallningscertifikat har distribuerats
   och bekräftats — beroende på vilket som inträffar först. Om jag misstänker att min privata
   nyckel har komprometterats förbinder jag mig att omedelbart publicera återkallningscertifikatet.
-  Aktuell nyckelstatus kan verifieras på #link("{{NYCKEL_KATALOG}}"). Giltigheten bedöms utifrån
+  Aktuell nyckelstatus kan verifieras på #nyckelkatalog. Giltigheten bedöms utifrån
   certifikatets skapandedatum: signaturer vars skapandedatum föregår återkallningscertifikatets
   tidsstämpel förblir bindande.
 
@@ -80,7 +89,7 @@ säkert arkiv, och digitala kopior får fritt bifogas signerade filer för verif
   [
     #line(length: 100%, stroke: 0.5pt)
     #v(0.2cm)
-    *{{NAMN}}*, Deklarant/Nyckelinnehavare
+    *#falt("namn")*, Deklarant/Nyckelinnehavare
   ],
   [
     #line(length: 100%, stroke: 0.5pt)
@@ -90,4 +99,4 @@ säkert arkiv, och digitala kopior får fritt bifogas signerade filer för verif
 )
 
 #v(0.8cm)
-#text(size: 10pt)[Avser kontext: *{{ORG_NAMN}}* | Org.nr: {{ORG_NUMMER}}]
+#text(size: 10pt)[Avser kontext: *#falt("org_namn")* | Org.nr: #falt("org_nummer")]

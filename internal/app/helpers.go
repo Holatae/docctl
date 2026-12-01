@@ -144,8 +144,10 @@ func createOrgTemplateFiles(projRoot, orgID, orgName, orgNumber string) error {
 
 	// Hitta och ersätt våra platshållare!
 	content := string(templateData)
-	content = strings.ReplaceAll(content, "{{ORG_NAMN}}", orgName)
-	content = strings.ReplaceAll(content, "{{ORG_NUMMER}}", orgNumber)
+	// Värdena hamnar i Typst-strängar ("…") och måste escapas så att t.ex.
+	// citattecken eller backslash i namnet inte bryter strängen.
+	content = strings.ReplaceAll(content, "{{ORG_NAMN}}", typstStringContent(orgName))
+	content = strings.ReplaceAll(content, "{{ORG_NUMMER}}", typstStringContent(orgNumber))
 
 	// Spara den nya filen
 	if err := os.WriteFile(outPath, []byte(content), 0o644); err != nil {
@@ -153,6 +155,34 @@ func createOrgTemplateFiles(projRoot, orgID, orgName, orgNumber string) error {
 	}
 
 	return nil
+}
+
+// typstStringContent escapar s så att det kan stå mellan citattecken i en
+// Typst-sträng. Inuti en sträng tolkas inget som markup eller kod, så det
+// räcker att escapa backslash, citattecken och styrtecken.
+func typstStringContent(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch r {
+		case '\\':
+			b.WriteString(`\\`)
+		case '"':
+			b.WriteString(`\"`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			if r < 0x20 || r == 0x7f {
+				fmt.Fprintf(&b, `\u{%x}`, r)
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	return b.String()
 }
 
 // CreateOrganization är huvudfunktionen för att skapa en ny förening.
