@@ -1,11 +1,12 @@
 package main
 
 import (
-	"docctl/internal/app"
-	"docctl/internal/assets"
-	"docctl/internal/keys"
-	"docctl/internal/tui"
 	"fmt"
+	"github.com/Holatae/docctl/internal/app"
+	"github.com/Holatae/docctl/internal/assets"
+	"github.com/Holatae/docctl/internal/keys"
+	"github.com/Holatae/docctl/internal/tui"
+	"github.com/Holatae/docctl/pkg/seal"
 	"os"
 	"path/filepath"
 
@@ -44,30 +45,76 @@ var sealCmd = &cobra.Command{
 	Short: "Förseglar ett byggt arkiv",
 	Long: `Förseglar ett byggt arkiv med en signeringsnyckel.
 
-PIN-koden frågas efter interaktivt. För automatisering kan den i stället
-läsas från en fil (--pin-file) eller från miljövariabeln ` + pinEnvVar + `.`,
-	Args: cobra.ExactArgs(1),
+Ange antingen källor-mappen i ett docctl-arbetsutrymme (arkiv-mappen bredvid
+förseglas), eller en godtycklig mapp med --dir.
+
+Signeringsnyckeln är antingen en docctl-nyckelfil (--key-file) eller en
+nyckel i gpg (--gpg-key). Med gpg kan befintliga nycklar, smartkort och
+YubiKey användas.
+
+PIN-koden för en nyckelfil frågas efter interaktivt. För automatisering kan
+den i stället läsas från en fil (--pin-file) eller från miljövariabeln ` + pinEnvVar + `.
+
+--zip och --ots går före inställningarna i .tooling/config.yaml.`,
+	Example: `docctl seal MIFF/Årsakter/2025/styrelsen/2025-05-05/källor -k .keys/MIFF_ABCD1234.asc
+docctl seal --dir ./leverans --gpg-key 0123456789ABCDEF0123456789ABCDEF01234567 --zip --ots`,
+	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		keyFile, _ := cmd.Flags().GetString("key-file")
-		pinFlag, _ := cmd.Flags().GetString("pin")
-		pinFile, _ := cmd.Flags().GetString("pin-file")
-		pin, err := resolvePIN(pinSource{
-			flag:    pinFlag,
-			flagSet: cmd.Flags().Changed("pin"),
-			file:    pinFile,
-			env:     os.Getenv(pinEnvVar),
-			prompt:  terminalPrompt(),
-			warn:    os.Stderr,
-		})
-		if err != nil {
-			return fmt.Errorf("❌ %w", err)
+		dir, _ := cmd.Flags().GetString("dir")
+		if (dir == "") == (len(args) == 0) {
+			return fmt.Errorf("❌ Ange antingen en källor-mapp eller --dir <mapp>")
 		}
-		entity, err := keys.LoadAndUnlock(keyFile, pin)
+
+		signer, err := sealSigner(cmd)
 		if err != nil {
-			return fmt.Errorf("❌ Kunde inte ladda nyckel: %w", err)
+			return err
 		}
-		return app.DoSeal(args[0], entity, forceSeal)
+
+		opts := app.SealOptions{Force: forceSeal, Log: os.Stdout}
+		if cmd.Flags().Changed("zip") {
+			v, _ := cmd.Flags().GetBool("zip")
+			opts.ZIP = &v
+		}
+		if cmd.Flags().Changed("ots") {
+			v, _ := cmd.Flags().GetBool("ots")
+			opts.OTS = &v
+		}
+		if dir != "" {
+			return app.DoSealDir(dir, signer, opts)
+		}
+		return app.DoSeal(args[0], signer, opts)
 	},
+}
+
+// sealSigner skapar signeraren utifrån --gpg-key eller --key-file.
+func sealSigner(cmd *cobra.Command) (seal.Signer, error) {
+	if gpgKey, _ := cmd.Flags().GetString("gpg-key"); gpgKey != "" {
+		signer, err := seal.NewGPGSigner(gpgKey, "", "")
+		if err != nil {
+			return nil, fmt.Errorf("❌ %w", err)
+		}
+		return signer, nil
+	}
+
+	keyFile, _ := cmd.Flags().GetString("key-file")
+	pinFlag, _ := cmd.Flags().GetString("pin")
+	pinFile, _ := cmd.Flags().GetString("pin-file")
+	pin, err := resolvePIN(pinSource{
+		flag:    pinFlag,
+		flagSet: cmd.Flags().Changed("pin"),
+		file:    pinFile,
+		env:     os.Getenv(pinEnvVar),
+		prompt:  terminalPrompt(),
+		warn:    os.Stderr,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("❌ %w", err)
+	}
+	entity, err := keys.LoadAndUnlock(keyFile, pin)
+	if err != nil {
+		return nil, fmt.Errorf("❌ Kunde inte ladda nyckel: %w", err)
+	}
+	return seal.NewEntitySigner(entity), nil
 }
 
 var orgCmd = &cobra.Command{
@@ -131,7 +178,14 @@ func main() {
 	sealCmd.Flags().StringP("key-file", "k", "", "Sökväg till krypterad nyckelfil (.asc)")
 	sealCmd.Flags().String("pin-file", "", "Fil som innehåller PIN-koden (för automatisering, bör ha rättigheterna 600)")
 	sealCmd.Flags().StringP("pin", "p", "", "Föråldrad och osäker: PIN-koden syns i skalhistoriken och processlistan")
-	_ = sealCmd.MarkFlagRequired("key-file")
+	sealCmd.Flags().String("gpg-key", "", "Signera med en nyckel i gpg (fingeravtryck), i stället för --key-file")
+	sealCmd.Flags().String("dir", "", "Försegla en godtycklig mapp i stället för arkivet bredvid en källor-mapp")
+	sealCmd.Flags().Bool("zip", false, "Skapa ett ZIP-arkivpaket (går före config.yaml)")
+	sealCmd.Flags().Bool("ots", false, "Tidsstämpla med OpenTimestamps (går före config.yaml)")
+	sealCmd.MarkFlagsOneRequired("key-file", "gpg-key")
+	sealCmd.MarkFlagsMutuallyExclusive("key-file", "gpg-key")
+	sealCmd.MarkFlagsMutuallyExclusive("gpg-key", "pin")
+	sealCmd.MarkFlagsMutuallyExclusive("gpg-key", "pin-file")
 	buildCmd.Flags().BoolVarP(&forceBuild, "force", "f", false, "Tvinga ombyggnad")
 	sealCmd.Flags().BoolVarP(&forceSeal, "force", "f", false, "Tvinga omförsegling")
 

@@ -124,9 +124,16 @@ settings:
 
 # Försegla ett byggt dokument
 ./docctl seal [sökväg-till-källor]
+# Försegla en godtycklig mapp, t.ex. ett projekt som inte skapats med docctl
+./docctl seal --dir <mapp> --gpg-key <fingeravtryck> --zip
 # Flaggor:
-#   -k, --key-file  (obligatorisk) Sökväg till krypterad nyckelfil (.asc)
+#   -k, --key-file  Sökväg till krypterad docctl-nyckelfil (.asc)
+#   --gpg-key       Signera med en nyckel i gpg i stället (fingeravtryck).
+#                   Fungerar med befintliga nycklar, smartkort och YubiKey.
 #   --pin-file      Fil med PIN-koden (för skript, använd chmod 600)
+#   --dir           Försegla en godtycklig mapp i stället för arkiv/
+#   --zip, --ots    Skapa ZIP-paket / OpenTimestamps-stämpel. Går före
+#                   config.yaml, t.ex. --zip=false
 #   -f, --force     Tvinga omförsegling
 # PIN-koden frågas efter interaktivt. I skript kan den i stället läsas från
 # --pin-file eller miljövariabeln DOCCTL_PIN. Den gamla flaggan -p/--pin
@@ -324,6 +331,24 @@ och testerna i Docker-imagen för varje PR mot `dev` och `main`.
 | `internal/tui` | Terminal UI — state machine (Bubble Tea) + formulär (Huh) |
 | `internal/keys` | EdDSA-nyckelgenerering, listning och upplåsning (ProtonMail/go-crypto) |
 | `internal/assets` | Inbäddade Typst-mallar via `embed.FS` |
+| `pkg/seal` | Publikt Go-API för försegling, oberoende av docctl:s mappstruktur |
+
+### Använda seal från egen Go-kod
+
+```go
+import "github.com/Holatae/docctl/pkg/seal"
+
+res, err := seal.Seal("leverans/", seal.NewEntitySigner(entity), seal.Options{
+	ZIPPath: "leverans.zip",
+	OTS:     true,
+	Exclude: func(rel string) bool { return strings.HasSuffix(rel, ".tmp") },
+})
+```
+
+`Signer` är ett gränssnitt, så signeringen kan göras med en
+`*openpgp.Entity` (`NewEntitySigner`), via gpg (`NewGPGSigner`) eller med en
+egen implementation. `Seal` skriver ingenting till stdout; sätt `Options.Log`
+för att få förloppsmeddelanden.
 
 ### Dokumentpipeline
 

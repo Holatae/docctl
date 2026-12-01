@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"docctl/internal/keys"
+	"github.com/Holatae/docctl/internal/keys"
 )
 
 func TestGenerateKey(t *testing.T) {

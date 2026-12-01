@@ -67,11 +67,12 @@ Externa beroenden som krävs för full funktionalitet: `typst`, `pandoc`, `git`.
 
 | Paket | Ansvar |
 |---|---|
-| `main.go` | Cobra-kommandon (`init`, `build <källor>`, `seal <källor>`, `org add`, `update-templates`), startar TUI utan argument. Kommandona använder `RunE` och fel skrivs till stderr |
+| `main.go` | Cobra-kommandon (`init`, `build <källor>`, `seal <källor>` / `seal --dir <mapp>`, `org add`, `update-templates`), startar TUI utan argument. Kommandona använder `RunE` och fel skrivs till stderr |
 | `internal/app` | Kärnlogik: build-pipeline, försegling, konfiguration, nyckelkontrakt, hjälpfunktioner |
 | `internal/tui` | Terminal UI — Bubble Tea state machine + Huh-formulär |
 | `internal/keys` | EdDSA-nyckelgenerering, listning och upplåsning (ProtonMail/go-crypto) |
 | `internal/assets` | Inbäddade Typst-mallar och `blank.fodt` via `embed.FS` |
+| `pkg/seal` | Publikt, fristående förseglings-API (`Seal`, `Signer`, `NewEntitySigner`, `NewGPGSigner`). Skriver aldrig till stdout |
 
 ## Viktiga datastrukturer
 
@@ -119,13 +120,13 @@ Bilagor i `källor/bilagor/` kopieras till `arkiv/bilagor/` före kompileringen,
 
 ## Förseglingskedja
 
-Implementeras i `internal/app/seal.go` (`DoSeal`):
-1. Tar bort en eventuell gammal `ATTESTATION.md.sig.ots` och exporterar `PUBLIC_KEY.asc`
-2. SHA-256-hashning av alla filer i `arkiv/` (`collectArchiveFiles`). Bara förseglingsfilerna i arkivroten utesluts. Oläsbara filer/mappar och symlänkar avbryter förseglingen, så att inget utelämnas tyst
-3. Skriver `ATTESTATION.md` (manifest, sökvägar med `/`)
-4. OpenPGP-signerar manifestet (via go-crypto) → `ATTESTATION.md.sig`
+Själva förseglingen implementeras i `pkg/seal` (`Seal`). `internal/app/seal.go` (`DoSeal`, `DoSealDir`) räknar ut arkivmappen och ZIP-sökvägen, läser `config.yaml` och låter `SealOptions.ZIP`/`OTS` (CLI-flaggorna `--zip`/`--ots`) gå före konfigurationen. Modulsökvägen är `github.com/Holatae/docctl` så att `pkg/seal` kan importeras av andra.
+1. Samlar in alla filer i arkivmappen (`collectFiles`). Bara förseglingsfilerna i roten, systemfiler och det som `Options.Exclude` anger utesluts. Oläsbara filer/mappar och symlänkar avbryter förseglingen, så att inget utelämnas tyst
+2. Exporterar den publika nyckeln och SHA-256-hashar den och alla filer
+3. Bygger `ATTESTATION.md` (manifest, sökvägar med `/`) och signerar det via `Signer` (go-crypto eller gpg) → `ATTESTATION.md.sig`
+4. Ersätter `PUBLIC_KEY.asc`, `ATTESTATION.md` och `.sig` atomiskt (temporära filer + rename, signaturen sist) och tar bort en gammal `ATTESTATION.md.sig.ots`
 5. Valfritt: `ots stamp ATTESTATION.md.sig` → `ATTESTATION.md.sig.ots`
-6. Valfritt: ZIP-arkiv (`{namn}_Arkivpaket.zip`) om `settings.create_zip: true`. Skapas efter OTS så att `.ots` kommer med
+6. Valfritt: ZIP-arkiv (`{namn}_Arkivpaket.zip`) om `settings.create_zip: true` eller `--zip`. Skapas efter OTS så att `.ots` kommer med. Misslyckas ZIP returneras ett fel (förseglingen är då redan klar)
 
 Konfigurationen läses en gång. Utanför ett arbetsutrymme (ingen `.tooling` uppåt) används `DefaultConfig()` i minnet. `LoadConfig` skriver aldrig till disk; `config.yaml` skapas av `FirstTimeRun`/`SaveConfig`.
 
@@ -164,4 +165,4 @@ Lagras i `internal/assets/embeds/` och bäddas in i binären via `//go:embed`. K
 ## Säkerhet
 
 - Privata nycklar (`.keys/`), PIN-koder och genererade testarbetsytor får aldrig committas.
-- Ändringar i `seal.go`, `keys.go` eller `keycontract.go` påverkar arkivens juridiska beviskraft. Var försiktig, lägg till tester och nämn det i PR:en.
+- Ändringar i `pkg/seal`, `internal/app/seal.go`, `keys.go` eller `keycontract.go` påverkar arkivens juridiska beviskraft. Var försiktig, lägg till tester och nämn det i PR:en.

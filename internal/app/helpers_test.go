@@ -1,12 +1,10 @@
 package app
 
 import (
-	"archive/zip"
-	"docctl/internal/assets"
 	"errors"
+	"github.com/Holatae/docctl/internal/assets"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -314,48 +312,5 @@ func TestCopyDirFailsOnUnreadableFile(t *testing.T) {
 	}
 	if err := copyDir(src, filepath.Join(t.TempDir(), "kopia")); err == nil {
 		t.Fatal("copyDir lyckades trots oläsbar fil")
-	}
-}
-
-func TestCreateZipArchive(t *testing.T) {
-	src := t.TempDir()
-	for rel, content := range map[string]string{
-		"a.pdf":             "a",
-		"bilagor/b.pdf":     "b",
-		"bilagor/.DS_Store": "skräp",
-	} {
-		p := filepath.Join(src, rel)
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	zipPath := filepath.Join(t.TempDir(), "arkiv.zip")
-	if err := CreateZipArchive(src, zipPath); err != nil {
-		t.Fatal(err)
-	}
-
-	zr, err := zip.OpenReader(zipPath)
-	if err != nil {
-		t.Fatalf("ZIP-arkivet är trasigt: %v", err)
-	}
-	defer func() { _ = zr.Close() }()
-
-	var names []string
-	for _, f := range zr.File {
-		names = append(names, f.Name)
-	}
-	slices.Sort(names)
-	want := []string{"a.pdf", "bilagor/b.pdf"}
-	if !slices.Equal(names, want) {
-		t.Errorf("ZIP innehåller %v, förväntade %v", names, want)
-	}
-}
-
-func TestCreateZipArchiveReportsErrors(t *testing.T) {
-	if err := CreateZipArchive(filepath.Join(t.TempDir(), "finns-inte"), filepath.Join(t.TempDir(), "a.zip")); err == nil {
-		t.Fatal("CreateZipArchive borde misslyckas när källmappen saknas")
 	}
 }
