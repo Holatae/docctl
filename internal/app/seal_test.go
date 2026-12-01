@@ -248,7 +248,7 @@ func TestDoSealDir(t *testing.T) {
 		t.Fatalf("DoSealDir misslyckades: %v", err)
 	}
 	m := readManifest(t, dir)
-	for _, want := range []string{"`rapport.pdf`", "`underlag/data.csv`"} {
+	for _, want := range []string{"  rapport.pdf\n", "  underlag/data.csv\n"} {
 		if !strings.Contains(m, want) {
 			t.Errorf("Manifestet saknar %s", want)
 		}
@@ -281,5 +281,61 @@ func TestDoSealDirRejectsFile(t *testing.T) {
 	}
 	if err := DoSealDir(f, seal.NewEntitySigner(entity), SealOptions{}); err == nil {
 		t.Fatal("DoSealDir accepterade en fil")
+	}
+}
+
+// TestSealWritesOrganizationMetadata kontrollerar att föreningens namn,
+// organisationsnummer och docctl-versionen hamnar i manifestet.
+func TestSealWritesOrganizationMetadata(t *testing.T) {
+	entity := loadTestEntity(t)
+	cwd, id := setupTestOrg(t)
+	kallorDir, arkivDir := makeArchive(t, filepath.Join(cwd, id, "Årsakter", "2025", "styrelsen"), map[string]string{"a.pdf": "a"})
+	if err := doSeal(kallorDir, entity, false); err != nil {
+		t.Fatal(err)
+	}
+	m, err := seal.ParseManifest([]byte(readManifest(t, arkivDir)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"organization-id":     id,
+		"organization":        "Test Organization",
+		"organization-number": "111111-1111",
+		"generator":           "docctl " + Version(),
+	}
+	for k, v := range want {
+		if m.Metadata[k] != v {
+			t.Errorf("%s = %q, förväntade %q", k, m.Metadata[k], v)
+		}
+	}
+	if m.SignerFingerprint != seal.NewEntitySigner(entity).Fingerprint() {
+		t.Errorf("signer-fingerprint = %q", m.SignerFingerprint)
+	}
+}
+
+func TestSealOutsideOrganizationHasNoOrgMetadata(t *testing.T) {
+	entity := loadTestEntity(t)
+	kallorDir, arkivDir := makeArchive(t, t.TempDir(), map[string]string{"a.pdf": "a"})
+	if err := doSeal(kallorDir, entity, false); err != nil {
+		t.Fatal(err)
+	}
+	m, err := seal.ParseManifest([]byte(readManifest(t, arkivDir)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m.Metadata["organization"]; ok {
+		t.Error("Manifestet har en förening trots att arkivet ligger utanför ett arbetsutrymme")
+	}
+}
+
+func TestVersion(t *testing.T) {
+	if Version() == "" {
+		t.Fatal("Version() är tom")
+	}
+	old := version
+	t.Cleanup(func() { version = old })
+	version = "v9.9.9"
+	if Version() != "v9.9.9" {
+		t.Errorf("Version() = %q, förväntade värdet från -ldflags", Version())
 	}
 }

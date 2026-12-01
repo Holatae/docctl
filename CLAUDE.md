@@ -121,9 +121,9 @@ Bilagor i `källor/bilagor/` kopieras till `arkiv/bilagor/` före kompileringen,
 ## Förseglingskedja
 
 Själva förseglingen implementeras i `pkg/seal` (`Seal`). `internal/app/seal.go` (`DoSeal`, `DoSealDir`) räknar ut arkivmappen och ZIP-sökvägen, läser `config.yaml` och låter `SealOptions.ZIP`/`OTS` (CLI-flaggorna `--zip`/`--ots`) gå före konfigurationen. Modulsökvägen är `github.com/Holatae/docctl` så att `pkg/seal` kan importeras av andra.
-1. Samlar in alla filer i arkivmappen (`collectFiles`). Bara förseglingsfilerna i roten, systemfiler och det som `Options.Exclude` anger utesluts. Oläsbara filer/mappar och symlänkar avbryter förseglingen, så att inget utelämnas tyst
+1. Samlar in alla filer i arkivmappen (`collectFiles`). Bara förseglingsfilerna i roten, systemfiler och det som `Options.Exclude` anger utesluts. Oläsbara filer/mappar, symlänkar och filnamn som inte kan skrivas i manifestet (radbrytning, `\`, krock efter NFC-normalisering) avbryter förseglingen, så att inget utelämnas tyst
 2. Exporterar den publika nyckeln och SHA-256-hashar den och alla filer
-3. Bygger `ATTESTATION.md` (manifest, sökvägar med `/`) och signerar det via `Signer` (go-crypto eller gpg) → `ATTESTATION.md.sig`
+3. Bygger `ATTESTATION.md` och signerar det via `Signer` (go-crypto eller gpg) → `ATTESTATION.md.sig`. Manifestet har ett metadatablock (` ```docctl-manifest `, med `format-version`, `sealed-at` i RFC 3339 med tidszon, `signer-fingerprint`, `generator` och föreningsuppgifter) och en filförteckning i `sha256sum`-format (` ```sha256sums `, sökvägar med `/` i NFC). Formatet specificeras i `docs/manifest-format.md`; ändras det måste specen och `FormatVersion` uppdateras och `ParseManifest` (`pkg/seal/manifest.go`) hållas i synk
 4. Ersätter `PUBLIC_KEY.asc`, `ATTESTATION.md` och `.sig` atomiskt (temporära filer + rename, signaturen sist) och tar bort en gammal `ATTESTATION.md.sig.ots`
 5. Valfritt: `ots stamp ATTESTATION.md.sig` → `ATTESTATION.md.sig.ots`
 6. Valfritt: ZIP-arkiv (`{namn}_Arkivpaket.zip`) om `settings.create_zip: true` eller `--zip`. Skapas efter OTS så att `.ots` kommer med. Misslyckas ZIP returneras ett fel (förseglingen är då redan klar)
@@ -137,6 +137,7 @@ Nyckelkontrakt (PDF som binder en nyckel till en person/förening) genereras i `
 | Fil/mapp | Syfte |
 |---|---|
 | `.tooling/config.yaml` | Föreningar och inställningar, skapas vid `init` |
+| `docs/manifest-format.md` | Specifikation av manifestformatet (`ATTESTATION.md`) för externa implementationer |
 | `.gitignore`, `.gitattributes` | Skapas/kompletteras vid `init` (befintliga rader behålls). `.gitattributes` sätter `**/arkiv/** -text` så att git inte ändrar radslut i förseglade filer |
 | `.tooling/mallar/` | Typst-mallar, kopieras från inbäddad `embed.FS` vid `init` |
 | `.tooling/mallar/fodt/` | Användarens egna FODT-mallar |

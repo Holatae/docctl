@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -48,7 +47,19 @@ func readManifest(t *testing.T, dir string) string {
 	return string(data)
 }
 
-var manifestLine = regexp.MustCompile("- `([^`]+)` \\(SHA-256: `([0-9a-f]{64})`\\)")
+// manifestPaths returnerar sökvägarna i manifestet i dir.
+func manifestPaths(t *testing.T, dir string) []string {
+	t.Helper()
+	m, err := ParseManifest([]byte(readManifest(t, dir)))
+	if err != nil {
+		t.Fatalf("ParseManifest: %v", err)
+	}
+	var paths []string
+	for _, f := range m.Files {
+		paths = append(paths, f.Path)
+	}
+	return paths
+}
 
 func TestSealAttestationText(t *testing.T) {
 	dir := makeDir(t, map[string]string{"a.pdf": "a"})
@@ -117,24 +128,16 @@ func TestSealIncludesNestedSealNames(t *testing.T) {
 	if _, err := Seal(dir, testSigner(t), Options{}); err != nil {
 		t.Fatal(err)
 	}
-	m := readManifest(t, dir)
-	for _, want := range []string{
-		"`bilagor/ATTESTATION.md`",
-		"`bilagor/ATTESTATION.md.sig`",
-		"`bilagor/ATTESTATION.md.sig.ots`",
-		"`bilagor/underlag/budget-2025.pdf`",
-		"`protokoll.pdf`",
-		"`PUBLIC_KEY.asc`",
-	} {
-		if !strings.Contains(m, want) {
-			t.Errorf("Manifestet saknar %s", want)
-		}
+	want := []string{
+		PublicKeyName,
+		"bilagor/ATTESTATION.md",
+		"bilagor/ATTESTATION.md.sig",
+		"bilagor/ATTESTATION.md.sig.ots",
+		"bilagor/underlag/budget-2025.pdf",
+		"protokoll.pdf",
 	}
-	if strings.Contains(m, ".DS_Store") {
-		t.Error("Manifestet innehåller .DS_Store")
-	}
-	if strings.Contains(m, "- `ATTESTATION.md") {
-		t.Error("Manifestet innehåller förseglingsfiler från arkivroten")
+	if got := manifestPaths(t, dir); !slices.Equal(got, want) {
+		t.Errorf("Manifestet innehåller %v, förväntade %v", got, want)
 	}
 }
 
@@ -150,12 +153,8 @@ func TestSealExclude(t *testing.T) {
 	if _, err := Seal(dir, testSigner(t), Options{Exclude: exclude}); err != nil {
 		t.Fatal(err)
 	}
-	m := readManifest(t, dir)
-	if strings.Contains(m, "utkast") || strings.Contains(m, ".tmp") {
-		t.Errorf("Manifestet innehåller uteslutna filer:\n%s", m)
-	}
-	if !strings.Contains(m, "`a.pdf`") {
-		t.Error("Manifestet saknar a.pdf")
+	if got, want := manifestPaths(t, dir), []string{PublicKeyName, "a.pdf"}; !slices.Equal(got, want) {
+		t.Errorf("Manifestet innehåller %v, förväntade %v", got, want)
 	}
 }
 
@@ -257,17 +256,20 @@ func TestSealSignatureVerifies(t *testing.T) {
 		t.Fatalf("Signaturen kunde inte verifieras: %v", err)
 	}
 
-	matches := manifestLine.FindAllStringSubmatch(readManifest(t, dir), -1)
-	if len(matches) != 3 {
-		t.Fatalf("Förväntade 3 filer i manifestet, fick %d", len(matches))
+	m, err := ParseManifest([]byte(readManifest(t, dir)))
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, m := range matches {
-		got, err := HashFile(filepath.Join(dir, filepath.FromSlash(m[1])))
+	if len(m.Files) != 3 {
+		t.Fatalf("Förväntade 3 filer i manifestet, fick %d", len(m.Files))
+	}
+	for _, f := range m.Files {
+		got, err := HashFile(filepath.Join(dir, filepath.FromSlash(f.Path)))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got != m[2] {
-			t.Errorf("Hash för %s stämmer inte: manifest %s, fil %s", m[1], m[2], got)
+		if got != f.SHA256 {
+			t.Errorf("Hash för %s stämmer inte: manifest %s, fil %s", f.Path, f.SHA256, got)
 		}
 	}
 }

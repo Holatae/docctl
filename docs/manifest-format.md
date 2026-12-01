@@ -1,0 +1,220 @@
+# Manifestformat för förseglade arkiv
+
+**Formatversion:** 1
+
+Det här dokumentet beskriver hur ett arkiv som förseglats med docctl är
+uppbyggt, så att andra program kan verifiera eller skapa kompatibla arkiv utan
+att använda docctl. Referensimplementationen finns i
+[`pkg/seal`](../pkg/seal) (`Seal` och `ParseManifest`).
+
+Nyckelorden MÅSTE, SKA, FÅR INTE, BÖR och FÅR används i samma betydelse som
+MUST, SHALL, MUST NOT, SHOULD och MAY i RFC 2119.
+
+## 1. Filer i ett förseglat arkiv
+
+Ett förseglat arkiv är en mapp (eller ett ZIP-arkiv med samma innehåll) med
+dokumentfilerna och följande filer i roten:
+
+| Fil | Innehåll | Krävs |
+|---|---|---|
+| `ATTESTATION.md` | Manifestet (avsnitt 2–4) | Ja |
+| `ATTESTATION.md.sig` | Avskild OpenPGP-signatur över manifestet (avsnitt 5) | Ja |
+| `PUBLIC_KEY.asc` | Signerarens publika nyckel (avsnitt 6) | Ja |
+| `ATTESTATION.md.sig.ots` | OpenTimestamps-bevis över signaturen (avsnitt 7) | Nej |
+
+Namnen gäller bara i arkivets rot. En fil som heter `ATTESTATION.md` i en
+undermapp är en vanlig dokumentfil.
+
+## 2. Kodning
+
+- Manifestet MÅSTE vara UTF-8 utan BOM.
+- Radslut MÅSTE vara LF (`\n`). Manifestet FÅR INTE innehålla CR (`\r`).
+- Manifestet SKA avslutas med en radbrytning.
+
+Signaturen gäller manifestets exakta bytes, så en ändring av radslut (till
+exempel `core.autocrlf` i git) gör signaturen ogiltig. docctl skriver därför
+`**/arkiv/** -text` i `.gitattributes`.
+
+## 3. Struktur
+
+Manifestet är ett Markdown-dokument som kan läsas av människor. Det innehåller
+exakt ett metadatablock och exakt en filförteckning, båda som inhägnade
+kodblock. All text utanför de två blocken är till för människor och SKA
+ignoreras av program. Den kan vara på vilket språk som helst.
+
+Exempel:
+
+````markdown
+# Arkivmanifest
+
+Undertecknad intygar härmed att nedanstående filer
+utgör det formellt justerade och godkända dokumentet.
+
+## Metadata
+
+```docctl-manifest
+format: docctl-manifest
+format-version: 1
+sealed-at: 2026-12-01T14:03:00+01:00
+generator: docctl v1.0.0
+signer-fingerprint: B45B67818018218AC5A689EAA15BE32DEB2C51A0
+organization-id: MIFF
+organization: Miljöföreningen
+organization-number: 802000-1234
+```
+
+## Arkivinnehåll (SHA-256)
+
+```sha256sums
+02b125fa12a57159617625f13fbca41ffe746ba9032a01410e540f7a11f98730  PUBLIC_KEY.asc
+3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d  bilagor/budget 2025.pdf
+ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb  protokoll.pdf
+```
+````
+
+### Hitta blocken
+
+Ett block börjar med en rad som exakt är öppningsmarkören och slutar vid
+närmast följande rad som exakt är ` ``` `. Raderna däremellan är blockets
+innehåll.
+
+| Block | Öppningsmarkör |
+|---|---|
+| Metadata | ` ```docctl-manifest ` |
+| Filförteckning | ` ```sha256sums ` |
+
+Varje öppningsmarkör MÅSTE förekomma exakt en gång. Ett manifest där ett
+block saknas, förekommer flera gånger eller inte avslutas är ogiltigt.
+
+## 4. Innehåll
+
+### 4.1 Metadata
+
+Varje rad i metadatablocket har formen `nyckel: värde` (kolon och ett
+mellanslag). Nyckeln består av gemener `a–z`, siffror och bindestreck och
+börjar med en bokstav eller siffra (`^[a-z0-9][a-z0-9-]*$`). Värdet är resten
+av raden och kan inte innehålla radbrytningar. En nyckel FÅR INTE förekomma
+flera gånger.
+
+| Nyckel | Krävs | Innehåll |
+|---|---|---|
+| `format` | Ja | Alltid `docctl-manifest` |
+| `format-version` | Ja | Heltal, för närvarande `1` |
+| `sealed-at` | Ja | Förseglingstid enligt RFC 3339 / ISO 8601 med tidszon, t.ex. `2026-12-01T14:03:00+01:00` eller `2026-12-01T13:03:00Z` |
+| `signer-fingerprint` | Ja | Signeringsnyckelns (primärnyckelns) fullständiga fingeravtryck, hex med versaler |
+| `generator` | Nej | Programmet som skrev manifestet, t.ex. `docctl v1.0.0` |
+| `organization-id` | Nej | Föreningens kortnamn i docctl |
+| `organization` | Nej | Föreningens namn |
+| `organization-number` | Nej | Organisationsnummer |
+
+Program SKA ignorera nycklar de inte känner till. Nya valfria nycklar kan
+alltså läggas till utan att formatversionen ändras.
+
+`sealed-at` och `signer-fingerprint` är påståenden från den som förseglade.
+Det är signaturen (avsnitt 5) som bevisar vem som signerade, och en
+verifierare MÅSTE kontrollera att `signer-fingerprint` stämmer med nyckeln som
+signaturen faktiskt verifieras med.
+
+### 4.2 Filförteckning
+
+Filförteckningen använder samma format som GNU `sha256sum` (textläge, utan
+escape-tecken). Varje rad är
+
+```
+<sha256>  <sökväg>
+```
+
+- `<sha256>` är filens SHA-256 som 64 hexadecimala tecken med gemener.
+- Därefter följer exakt två mellanslag.
+- `<sökväg>` är filens sökväg relativt arkivets rot.
+
+Sökvägar MÅSTE uppfylla följande:
+
+- `/` är separator, oavsett operativsystem.
+- Sökvägen är relativ och har inga tomma segment, `.` eller `..`.
+- Sökvägen är normaliserad till Unicode NFC.
+- Sökvägen innehåller inga kontrolltecken (U+0000–U+001F, U+007F), alltså
+  inga radbrytningar, och inget omvänt snedstreck (`\`).
+
+Filer vars namn inte uppfyller kraven kan inte förseglas. Raderna MÅSTE vara
+sorterade bytevis på sökvägen (UTF-8) och varje sökväg får bara förekomma en
+gång.
+
+Filförteckningen MÅSTE innehålla `PUBLIC_KEY.asc` och varje fil i arkivet,
+utom:
+
+- `ATTESTATION.md`, `ATTESTATION.md.sig` och `ATTESTATION.md.sig.ots` i roten
+- systemfiler som operativsystemet skapar: `.DS_Store`, `Thumbs.db`,
+  `desktop.ini` och filer vars namn börjar med `._`
+
+Arkivet FÅR INTE innehålla symboliska länkar eller andra specialfiler.
+
+En verifierare BÖR rapportera filer som finns i arkivet men saknas i
+förteckningen, och tvärtom.
+
+## 5. Signatur
+
+`ATTESTATION.md.sig` är en avskild OpenPGP-signatur (RFC 4880 / RFC 9580),
+ASCII-armerad, över de exakta bytesen i `ATTESTATION.md`.
+
+- Signaturtypen är `0x00` (binärt dokument). Inga radslut normaliseras.
+- docctl använder SHA-256 som hashalgoritm. En verifierare BÖR underkänna
+  SHA-1 och svagare.
+- Signaturen kan vara gjord med primärnyckeln eller en signeringsundernyckel.
+  `signer-fingerprint` anger alltid primärnyckelns fingeravtryck.
+
+Signaturen kan kontrolleras med standardverktyg:
+
+```bash
+gpg --verify ATTESTATION.md.sig ATTESTATION.md
+```
+
+## 6. Publik nyckel och förtroende
+
+`PUBLIC_KEY.asc` är signerarens publika nyckel, ASCII-armerad. Den följer med
+för att arkivet ska kunna verifieras utan nätverksåtkomst och ingår i
+filförteckningen.
+
+Att signaturen stämmer mot den medföljande nyckeln bevisar **inte** vem som
+har signerat. Den som har ändrat arkivet kan också ha bytt nyckel. Nyckelns
+fullständiga fingeravtryck MÅSTE jämföras med en betrodd källa, till exempel
+nyckelkontraktet eller föreningens nyckelkatalog.
+
+Nyckelns giltighet (utgångsdatum och återkallelse) SKA bedömas vid
+signaturens skapandetid, inte vid verifieringstillfället. En nyckel som har
+återkallats för att den har röjts (reason `key compromised`) gör alla
+signaturer ogiltiga oavsett tidpunkt.
+
+## 7. Tidsstämpel
+
+`ATTESTATION.md.sig.ots` är ett valfritt [OpenTimestamps](https://opentimestamps.org)-bevis
+över `ATTESTATION.md.sig`. Det visar att signaturen fanns vid en viss tidpunkt,
+oberoende av klockan hos den som förseglade:
+
+```bash
+ots verify ATTESTATION.md.sig.ots
+```
+
+## 8. Manuell verifiering
+
+Med en betrodd nyckel i gpg:s nyckelring:
+
+```bash
+cd arkiv/
+gpg --verify ATTESTATION.md.sig ATTESTATION.md
+awk '/^```$/{f=0} f; /^```sha256sums$/{f=1}' ATTESTATION.md | sha256sum --strict -c -
+```
+
+`awk`-kommandot plockar ut filförteckningen. På macOS används
+`shasum -a 256 -c -` i stället för `sha256sum -c -`. Kontrollera även att
+arkivet inte innehåller filer som saknas i förteckningen.
+
+Filnamn i förteckningen är i NFC. På filsystem som lagrar namn i en annan
+normalform kan `sha256sum` rapportera att en fil saknas trots att den finns.
+
+## 9. Versionshantering
+
+`format-version` räknas upp när formatet ändras på ett sätt som äldre program
+inte kan hantera. Ett program FÅR INTE försöka tolka ett manifest med en
+version det inte känner till. Nya valfria metadatanycklar ändrar inte
+versionen.

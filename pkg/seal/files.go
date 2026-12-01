@@ -3,6 +3,7 @@ package seal
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -10,6 +11,9 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // IsSystemFile rapporterar om ett filnamn är en operativsystemsartefakt
@@ -52,13 +56,54 @@ func hashBytes(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// collectFiles returnerar de relativa sökvägarna (med '/') till alla filer i
-// dir som ska ingå i manifestet, sorterade. Förseglingsfilerna i roten och
-// systemfiler utesluts, liksom allt som exclude returnerar true för. Fel vid
-// läsning, symlänkar och specialfiler avbryter insamlingen så att inga filer
-// utelämnas tyst.
-func collectFiles(dir string, exclude func(rel string) bool) ([]string, error) {
-	var files []string
+// fileRef är en fil i den förseglade mappen.
+type fileRef struct {
+	// Path är sökvägen i manifestet: relativ, med '/' och i Unicode NFC.
+	Path string
+	// disk är filens faktiska sökväg på disken.
+	disk string
+}
+
+// ValidatePath kontrollerar att rel är en giltig sökväg i ett manifest:
+// relativ, med '/' som separator, i Unicode NFC och utan tomma segment,
+// "." eller "..", omvända snedstreck eller kontrolltecken.
+func ValidatePath(rel string) error {
+	if rel == "" {
+		return errors.New("tom sökväg")
+	}
+	if !utf8.ValidString(rel) {
+		return fmt.Errorf("sökvägen %q är inte giltig UTF-8", rel)
+	}
+	if !norm.NFC.IsNormalString(rel) {
+		return fmt.Errorf("sökvägen %q är inte i Unicode NFC", rel)
+	}
+	for _, r := range rel {
+		if r < 0x20 || r == 0x7f {
+			return fmt.Errorf("sökvägen %q innehåller ett kontrolltecken (t.ex. radbrytning)", rel)
+		}
+		if r == '\\' {
+			return fmt.Errorf("sökvägen %q innehåller ett omvänt snedstreck", rel)
+		}
+	}
+	for _, seg := range strings.Split(rel, "/") {
+		switch seg {
+		case "":
+			return fmt.Errorf("sökvägen %q är absolut eller har tomma segment", rel)
+		case ".", "..":
+			return fmt.Errorf("sökvägen %q innehåller %q", rel, seg)
+		}
+	}
+	return nil
+}
+
+// collectFiles returnerar alla filer i dir som ska ingå i manifestet,
+// sorterade på manifestsökväg. Förseglingsfilerna i roten och systemfiler
+// utesluts, liksom allt som exclude returnerar true för. Fel vid läsning,
+// symlänkar, specialfiler och filnamn som inte kan skrivas i manifestet
+// avbryter insamlingen så att inga filer utelämnas tyst.
+func collectFiles(dir string, exclude func(rel string) bool) ([]fileRef, error) {
+	var files []fileRef
+	seen := map[string]string{}
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return fmt.Errorf("kunde inte läsa %s: %w", path, err)
@@ -70,7 +115,9 @@ func collectFiles(dir string, exclude func(rel string) bool) ([]string, error) {
 		if err != nil {
 			return fmt.Errorf("kunde inte beräkna relativ sökväg för %s: %w", path, err)
 		}
-		rel = filepath.ToSlash(rel)
+		// Manifestet använder alltid '/' och NFC, så att samma arkiv får samma
+		// sökvägar oavsett om det förseglas på Windows, macOS eller Linux.
+		rel = norm.NFC.String(filepath.ToSlash(rel))
 		if IsSystemFile(d.Name()) {
 			if d.IsDir() {
 				return fs.SkipDir
@@ -95,12 +142,19 @@ func collectFiles(dir string, exclude func(rel string) bool) ([]string, error) {
 		if !d.Type().IsRegular() {
 			return fmt.Errorf("arkivet innehåller en fil som inte är en vanlig fil (%s)", rel)
 		}
-		files = append(files, rel)
+		if err := ValidatePath(rel); err != nil {
+			return fmt.Errorf("filnamnet kan inte förseglas: %w", err)
+		}
+		if other, dup := seen[rel]; dup {
+			return fmt.Errorf("filerna %s och %s har samma namn efter Unicode-normalisering", other, path)
+		}
+		seen[rel] = path
+		files = append(files, fileRef{Path: rel, disk: path})
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	sort.Strings(files)
+	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	return files, nil
 }

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/Holatae/docctl/pkg/seal"
 )
@@ -80,7 +81,8 @@ func sealArchive(arkivDir, zipPath string, signer seal.Signer, opts SealOptions)
 	// Läs konfigurationen en gång. Utanför ett docctl-arbetsutrymme används
 	// standardinställningar i minnet, och ingenting skrivs till disk.
 	cfg := DefaultConfig()
-	if projRoot := findProjRoot(arkivDir); projRoot != "" {
+	projRoot := findProjRoot(arkivDir)
+	if projRoot != "" {
 		var err error
 		cfg, err = LoadConfig(projRoot)
 		if err != nil {
@@ -97,9 +99,11 @@ func sealArchive(arkivDir, zipPath string, signer seal.Signer, opts SealOptions)
 	}
 
 	sealOpts := seal.Options{
-		Force: opts.Force,
-		OTS:   useOTS,
-		Log:   opts.Log,
+		Force:     opts.Force,
+		OTS:       useOTS,
+		Log:       opts.Log,
+		Generator: "docctl " + Version(),
+		Metadata:  orgMetadata(cfg, projRoot, arkivDir),
 	}
 	if useZIP {
 		sealOpts.ZIPPath = zipPath
@@ -115,4 +119,28 @@ func sealArchive(arkivDir, zipPath string, signer seal.Signer, opts SealOptions)
 		return fmt.Errorf("❌ %w", err)
 	}
 	return nil
+}
+
+// orgMetadata returnerar föreningens namn och organisationsnummer för ett
+// arkiv i arbetsutrymmet projRoot. Föreningen är den första mappen under
+// projRoot. Utanför ett arbetsutrymme, eller om mappen inte är en känd
+// förening, returneras inga fält.
+func orgMetadata(cfg Config, projRoot, arkivDir string) []seal.MetadataField {
+	if projRoot == "" {
+		return nil
+	}
+	rel, err := filepath.Rel(projRoot, arkivDir)
+	if err != nil {
+		return nil
+	}
+	orgID, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
+	org, ok := cfg.Foreningar[orgID]
+	if !ok {
+		return nil
+	}
+	return []seal.MetadataField{
+		{Key: "organization-id", Value: orgID},
+		{Key: "organization", Value: org.Name},
+		{Key: "organization-number", Value: org.OrgNummer},
+	}
 }

@@ -290,15 +290,25 @@ ett äldre arbetsutrymme, kör `docctl init` igen eller lägg till raden själv.
 
 ### Verifiera ett arkiv manuellt
 
+`ATTESTATION.md` innehåller en maskinläsbar filförteckning i samma format som
+`sha256sum`, så arkivet kan verifieras med standardverktyg:
+
 ```bash
 cd arkiv/
 gpg --import PUBLIC_KEY.asc
 gpg --verify ATTESTATION.md.sig ATTESTATION.md
-# Jämför sedan varje SHA-256 i ATTESTATION.md med:
-sha256sum protokoll.pdf
+# Kontrollera alla filer i manifestet:
+awk '/^```$/{f=0} f; /^```sha256sums$/{f=1}' ATTESTATION.md | sha256sum --strict -c -
 # Om ATTESTATION.md.sig.ots finns:
 ots verify ATTESTATION.md.sig.ots
 ```
+
+**Viktigt:** att signaturen stämmer mot den medföljande `PUBLIC_KEY.asc`
+bevisar inte vem som har signerat. Jämför nyckelns fullständiga fingeravtryck
+(`gpg --fingerprint`) med fingeravtrycket i nyckelkontraktet.
+
+Formatet är beskrivet i [docs/manifest-format.md](docs/manifest-format.md),
+så att även andra program kan verifiera och skapa kompatibla arkiv.
 
 Ett inbyggt `docctl verify` är planerat (se issue #6).
 
@@ -310,6 +320,8 @@ Ett inbyggt `docctl verify` är planerat (se issue #6).
 
 ```bash
 go build ./...
+# Med versionsnummer (syns i --version och i manifestets generator-fält):
+go build -ldflags "-X github.com/Holatae/docctl/internal/app.version=v1.0.0" .
 ```
 
 ### Tester

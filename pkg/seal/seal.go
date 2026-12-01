@@ -3,6 +3,10 @@
 // och kan valfritt tidsstämpla signaturen med OpenTimestamps och paketera
 // allt i ett ZIP-arkiv.
 //
+// Manifestet innehåller ett maskinläsbart metadatablock och en filförteckning
+// i sha256sum-format. Formatet beskrivs i docs/manifest-format.md och kan
+// tolkas med ParseManifest.
+//
 // Paketet är fristående från docctl:s mappstruktur och konfiguration och
 // skriver ingenting till stdout. Förlopp kan loggas via Options.Log.
 package seal
@@ -39,28 +43,29 @@ var (
 	ErrEmpty = errors.New("arkivet är tomt, det finns inget att försegla")
 )
 
-// Texts är de mänskligt läsbara texterna i manifestet.
+// Texts är de mänskligt läsbara texterna i manifestet. De påverkar inte den
+// maskinläsbara delen.
 type Texts struct {
 	Title       string
-	SealedAt    string
 	Attestation string
+	Metadata    string
 	Contents    string
 }
 
 // SwedishTexts är standardtexterna.
 var SwedishTexts = Texts{
 	Title:       "Arkivmanifest",
-	SealedAt:    "Förseglat",
 	Attestation: "Undertecknad intygar härmed att nedanstående filer\nutgör det formellt justerade och godkända dokumentet.",
-	Contents:    "Arkivinnehåll",
+	Metadata:    "Metadata",
+	Contents:    "Arkivinnehåll (SHA-256)",
 }
 
 // EnglishTexts är engelska texter för manifestet.
 var EnglishTexts = Texts{
 	Title:       "Archive manifest",
-	SealedAt:    "Sealed",
 	Attestation: "The undersigned hereby certifies that the files listed below\nconstitute the formally approved document.",
-	Contents:    "Archive contents",
+	Metadata:    "Metadata",
+	Contents:    "Archive contents (SHA-256)",
 }
 
 // Options styr förseglingen. Nollvärdet förseglar utan tidsstämpel och ZIP.
@@ -79,6 +84,12 @@ type Options struct {
 	Now func() time.Time
 	// Texts är manifestets texter. nil betyder SwedishTexts.
 	Texts *Texts
+	// Generator skrivs i manifestet som programmet som förseglade, t.ex.
+	// "docctl v1.2.0". Tomt betyder att fältet utelämnas.
+	Generator string
+	// Metadata är extra fält i manifestets metadatablock, t.ex. förening
+	// och organisationsnummer. Fält med tomt värde utelämnas.
+	Metadata []MetadataField
 	// Log tar emot förloppsmeddelanden. nil betyder inga meddelanden.
 	Log io.Writer
 }
@@ -180,23 +191,26 @@ func Seal(dir string, signer Signer, opts Options) (*Result, error) {
 	}
 
 	entries := []FileEntry{{PublicKeyName, hashBytes(pubKey)}}
-	for _, rel := range files {
-		sum, err := HashFile(filepath.Join(dir, filepath.FromSlash(rel)))
+	for _, f := range files {
+		sum, err := HashFile(f.disk)
 		if err != nil {
-			return nil, fmt.Errorf("kunde inte hasha %s: %w", rel, err)
+			return nil, fmt.Errorf("kunde inte hasha %s: %w", f.Path, err)
 		}
-		entries = append(entries, FileEntry{rel, sum})
+		entries = append(entries, FileEntry{f.Path, sum})
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
 
 	res := &Result{
 		Dir:         dir,
-		SealedAt:    now(),
-		Fingerprint: signer.Fingerprint(),
+		SealedAt:    now().Truncate(time.Second),
+		Fingerprint: strings.ToUpper(signer.Fingerprint()),
 		Files:       entries,
 	}
 
-	manifest := buildManifest(entries, res.SealedAt, texts)
+	manifest, err := buildManifest(entries, res.SealedAt, opts.Generator, res.Fingerprint, opts.Metadata, texts)
+	if err != nil {
+		return nil, err
+	}
 	sig, err := signer.SignDetached(manifest)
 	if err != nil {
 		return nil, err
@@ -239,13 +253,15 @@ func Seal(dir string, signer Signer, opts Options) (*Result, error) {
 
 	if zipPath != "" {
 		logf("   -> Paketerar AIP (Archival Information Package)...")
-		rels := append([]string{}, files...)
-		rels = append(rels, PublicKeyName, ManifestName, SignatureName)
-		if res.Timestamped {
-			rels = append(rels, TimestampName)
+		zipFiles := append([]fileRef{}, files...)
+		for _, name := range []string{PublicKeyName, ManifestName, SignatureName, TimestampName} {
+			if name == TimestampName && !res.Timestamped {
+				continue
+			}
+			zipFiles = append(zipFiles, fileRef{Path: name, disk: filepath.Join(dir, name)})
 		}
-		sort.Strings(rels)
-		if err := writeZip(dir, rels, zipPath); err != nil {
+		sort.Slice(zipFiles, func(i, j int) bool { return zipFiles[i].Path < zipFiles[j].Path })
+		if err := writeZip(zipFiles, zipPath); err != nil {
 			return res, fmt.Errorf("arkivet förseglades men ZIP-paketet kunde inte skapas: %w", err)
 		}
 		res.ZIPPath = zipPath
@@ -254,19 +270,6 @@ func Seal(dir string, signer Signer, opts Options) (*Result, error) {
 
 	logf("✅ Arkivet är låst och signerat.")
 	return res, nil
-}
-
-// buildManifest returnerar innehållet i ATTESTATION.md.
-func buildManifest(entries []FileEntry, sealedAt time.Time, texts Texts) []byte {
-	var b bytes.Buffer
-	fmt.Fprintf(&b, "# %s\n\n", texts.Title)
-	fmt.Fprintf(&b, "**%s:** %s\n\n", texts.SealedAt, sealedAt.Format("2006-01-02 15:04:05"))
-	b.WriteString(strings.TrimRight(texts.Attestation, "\n") + "\n\n")
-	fmt.Fprintf(&b, "### %s:\n", texts.Contents)
-	for _, e := range entries {
-		fmt.Fprintf(&b, "- `%s` (SHA-256: `%s`)\n", e.Path, e.SHA256)
-	}
-	return b.Bytes()
 }
 
 func runOTS(sigPath string) error {

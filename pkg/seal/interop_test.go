@@ -47,33 +47,25 @@ func (g *gpgEnv) run(t *testing.T, dir string, stdin string, args ...string) (st
 	return string(out), err
 }
 
-// sha256sumFile skriver manifestets hashar i sha256sum-format till en fil.
-func sha256sumFile(t *testing.T, dir string) string {
-	t.Helper()
-	var sums strings.Builder
-	for _, m := range manifestLine.FindAllStringSubmatch(readManifest(t, dir), -1) {
-		sums.WriteString(m[2] + "  " + m[1] + "\n")
-	}
-	p := filepath.Join(t.TempDir(), "SHA256SUMS")
-	if err := os.WriteFile(p, []byte(sums.String()), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	return p
-}
+// extractSums är kommandot som README och docs/manifest-format.md beskriver
+// för att plocka ut filförteckningen ur manifestet i sha256sum-format.
+const extractSums = "awk '/^```$/{f=0} f; /^```sha256sums$/{f=1}' ATTESTATION.md"
 
 // TestSealInteropWithExternalTools verifierar ett förseglat arkiv med
 // verktyg utanför docctl, på samma sätt som en mottagare skulle göra:
 // gpg --verify för signaturen och sha256sum -c för filerna i manifestet.
 func TestSealInteropWithExternalTools(t *testing.T) {
-	sha256sum, err := exec.LookPath("sha256sum")
-	if err != nil {
-		t.Skip("sha256sum saknas på PATH")
+	for _, tool := range []string{"sha256sum", "awk", "sh"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s saknas på PATH", tool)
+		}
 	}
 	g := newGPGEnv(t)
 
 	dir := makeDir(t, map[string]string{
 		"protokoll.pdf":              "pdf-innehåll",
 		"bilagor/budget 2025.pdf":    "budget",
+		"årsmöte `utkast`.pdf":       "backticks och å",
 		"bilagor/underlag/bilaga.md": "bilaga",
 	})
 	if _, err := Seal(dir, testSigner(t), Options{}); err != nil {
@@ -89,21 +81,25 @@ func TestSealInteropWithExternalTools(t *testing.T) {
 		t.Fatalf("gpg --verify rapporterade ingen giltig signatur:\n%s", out)
 	}
 
-	sums := sha256sumFile(t, dir)
-	runSum := func() error {
-		cmd := exec.Command(sha256sum, "-c", sums)
+	runSum := func() (string, error) {
+		cmd := exec.Command("sh", "-c", extractSums+" | sha256sum --strict -c -")
 		cmd.Dir = dir
-		return cmd.Run()
+		out, err := cmd.CombinedOutput()
+		return string(out), err
 	}
-	if err := runSum(); err != nil {
-		t.Fatalf("sha256sum -c misslyckades: %v", err)
+	out, err := runSum()
+	if err != nil {
+		t.Fatalf("sha256sum -c misslyckades: %v\n%s", err, out)
+	}
+	if n := strings.Count(out, ": OK"); n != 5 {
+		t.Fatalf("sha256sum kontrollerade %d filer, förväntade 5:\n%s", n, out)
 	}
 
 	// En ändrad fil ska upptäckas av båda kontrollerna.
 	if err := os.WriteFile(filepath.Join(dir, "protokoll.pdf"), []byte("manipulerad"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := runSum(); err == nil {
+	if _, err := runSum(); err == nil {
 		t.Error("sha256sum -c upptäckte inte en ändrad fil")
 	}
 	manifest := filepath.Join(dir, ManifestName)
@@ -111,7 +107,7 @@ func TestSealInteropWithExternalTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(manifest, append(data, []byte("- `extra.pdf`\n")...), 0o644); err != nil {
+	if err := os.WriteFile(manifest, append(data, []byte("\n")...), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := g.run(t, dir, "", "--verify", SignatureName, ManifestName); err == nil {
