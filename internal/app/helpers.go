@@ -1,14 +1,12 @@
 package app
 
 import (
-	"archive/zip"
 	"bytes"
-	"crypto/sha256"
-	"docctl/internal/assets"
 	"embed"
-	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/Holatae/docctl/internal/assets"
+	"github.com/Holatae/docctl/pkg/seal"
 	"io"
 	"os"
 	"os/exec"
@@ -46,31 +44,10 @@ func RunCmdIn(dir string, name string, args ...string) error {
 // HJÄLPFUNKTIONER
 // ============================================
 
-func HashFile(filePath string) (string, error) {
-	f, err := os.Open(filePath)
-	if err != nil {
-		return "", err
-	}
-	defer func() {
-		_ = f.Close()
-	}()
-
-	h := sha256.New()
-
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
 // isSystemFile rapporterar om ett filnamn är ett operativsystemsartefakt
 // som aldrig ska ingå i manifest, ZIP eller kopieras till arkivet.
 func isSystemFile(name string) bool {
-	switch name {
-	case ".DS_Store", "Thumbs.db", "desktop.ini":
-		return true
-	}
-	return strings.HasPrefix(name, "._")
+	return seal.IsSystemFile(name)
 }
 
 func copyDir(src string, dst string) error {
@@ -235,67 +212,6 @@ func CreateOrganization(projRoot, orgID, orgName, orgNumber string) error {
 	}
 
 	return nil
-}
-
-func CreateZipArchive(srcDir string, destZip string) (err error) {
-	zipFile, err := os.Create(destZip)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if cerr := zipFile.Close(); cerr != nil && err == nil {
-			err = fmt.Errorf("kunde inte skriva ZIP-filen: %w", cerr)
-		}
-	}()
-
-	archive := zip.NewWriter(zipFile)
-
-	walkErr := filepath.Walk(srcDir, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		if info.IsDir() || isSystemFile(info.Name()) {
-			return nil
-		}
-
-		relPath, err := filepath.Rel(srcDir, path)
-		if err != nil {
-			return fmt.Errorf("kunde inte beräkna relativ sökväg för %s: %w", path, err)
-		}
-		header, err := zip.FileInfoHeader(info)
-		if err != nil {
-			return fmt.Errorf("kunde inte skapa ZIP-header för %s: %w", relPath, err)
-		}
-		// ZIP-specifikationen kräver '/' som separator oavsett OS.
-		header.Name = filepath.ToSlash(relPath)
-		header.Method = zip.Deflate
-
-		writer, err := archive.CreateHeader(header)
-		if err != nil {
-			return err
-		}
-		return copyIntoWriter(writer, path)
-	})
-	if walkErr != nil {
-		_ = archive.Close()
-		return walkErr
-	}
-
-	// Close skriver ZIP-filens central directory, så felet måste kontrolleras.
-	if err := archive.Close(); err != nil {
-		return fmt.Errorf("kunde inte slutföra ZIP-arkivet: %w", err)
-	}
-	return nil
-}
-
-func copyIntoWriter(w io.Writer, path string) error {
-	file, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = file.Close() }()
-	_, err = io.Copy(w, file)
-	return err
 }
 
 // defaultGitignoreLines skrivs till .gitignore vid init. Rader som redan finns

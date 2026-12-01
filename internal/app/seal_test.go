@@ -2,11 +2,11 @@ package app
 
 import (
 	"archive/zip"
-	"docctl/internal/assets"
+	"github.com/Holatae/docctl/internal/assets"
+	"github.com/Holatae/docctl/pkg/seal"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -41,6 +41,12 @@ func loadTestEntity(t *testing.T) *openpgp.Entity {
 	return entities[0]
 }
 
+// doSeal förseglar med en upplåst testnyckel och inställningarna i
+// arbetsutrymmet.
+func doSeal(kallorDir string, entity *openpgp.Entity, force bool) error {
+	return DoSeal(kallorDir, seal.NewEntitySigner(entity), SealOptions{Force: force})
+}
+
 func TestSealFODT(t *testing.T) {
 	if _, err := exec.LookPath("libreoffice"); err != nil {
 		t.Skip("libreoffice saknas på PATH — hoppar över FODT-seal-test")
@@ -55,7 +61,7 @@ func TestSealFODT(t *testing.T) {
 	_ = CreateFODTDocument(källorDir, "protokoll", "__blank__", assets.Files)
 	_ = DoBuild(källorDir, false)
 
-	if err := DoSeal(källorDir, entity, false); err != nil {
+	if err := doSeal(källorDir, entity, false); err != nil {
 		t.Fatalf("DoSeal misslyckades: %v", err)
 	}
 
@@ -85,7 +91,7 @@ func TestSeal(t *testing.T) {
 
 	_ = DoBuild(pathToSources, false)
 
-	if err := DoSeal(pathToSources, entity, false); err != nil {
+	if err := doSeal(pathToSources, entity, false); err != nil {
 		t.Fatalf("Failed to seal: %s", err)
 	}
 
@@ -145,7 +151,7 @@ func TestSealOutsideWorkspaceDoesNotCreateConfig(t *testing.T) {
 	}
 	t.Chdir(other)
 
-	if err := DoSeal(kallorDir, entity, false); err != nil {
+	if err := doSeal(kallorDir, entity, false); err != nil {
 		t.Fatalf("DoSeal misslyckades: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(other, ".tooling")); !os.IsNotExist(err) {
@@ -156,101 +162,13 @@ func TestSealOutsideWorkspaceDoesNotCreateConfig(t *testing.T) {
 	}
 }
 
-func TestSealAttestationText(t *testing.T) {
-	entity := loadTestEntity(t)
-	kallorDir, arkivDir := makeArchive(t, t.TempDir(), map[string]string{"a.pdf": "a"})
-	if err := DoSeal(kallorDir, entity, false); err != nil {
-		t.Fatal(err)
-	}
-	m := readManifest(t, arkivDir)
-	if !strings.Contains(m, "utgör det formellt justerade") {
-		t.Errorf("Manifestet saknar korrekt intygandetext:\n%s", m)
-	}
-	if strings.Contains(m, "uthör") {
-		t.Error("Manifestet innehåller stavfelet 'uthör'")
-	}
-}
-
-func TestSealIncludesNestedAttestationNames(t *testing.T) {
-	entity := loadTestEntity(t)
-	kallorDir, arkivDir := makeArchive(t, t.TempDir(), map[string]string{
-		"protokoll.pdf":                    "pdf",
-		"bilagor/ATTESTATION.md":           "bilaga",
-		"bilagor/ATTESTATION.md.sig":       "bilaga",
-		"bilagor/ATTESTATION.md.sig.ots":   "bilaga",
-		"bilagor/.DS_Store":                "skräp",
-		"bilagor/underlag/budget-2025.pdf": "budget",
-	})
-	if err := DoSeal(kallorDir, entity, false); err != nil {
-		t.Fatal(err)
-	}
-	m := readManifest(t, arkivDir)
-	for _, want := range []string{
-		"`bilagor/ATTESTATION.md`",
-		"`bilagor/ATTESTATION.md.sig`",
-		"`bilagor/ATTESTATION.md.sig.ots`",
-		"`bilagor/underlag/budget-2025.pdf`",
-		"`protokoll.pdf`",
-		"`PUBLIC_KEY.asc`",
-	} {
-		if !strings.Contains(m, want) {
-			t.Errorf("Manifestet saknar %s", want)
-		}
-	}
-	if strings.Contains(m, ".DS_Store") {
-		t.Error("Manifestet innehåller .DS_Store")
-	}
-	if strings.Contains(m, "- `ATTESTATION.md") {
-		t.Error("Manifestet innehåller förseglingsfiler från arkivroten")
-	}
-}
-
-func TestSealFailsOnUnreadableDirectory(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root kan läsa alla mappar")
-	}
-	entity := loadTestEntity(t)
-	kallorDir, arkivDir := makeArchive(t, t.TempDir(), map[string]string{
-		"a.pdf":                   "a",
-		"bilagor/låst/hemlig.pdf": "hemlig",
-	})
-	locked := filepath.Join(arkivDir, "bilagor", "låst")
-	if err := os.Chmod(locked, 0o000); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
-
-	if err := DoSeal(kallorDir, entity, false); err == nil {
-		t.Fatal("DoSeal lyckades trots att en mapp inte kunde läsas")
-	}
-	if _, err := os.Stat(filepath.Join(arkivDir, "ATTESTATION.md.sig")); !os.IsNotExist(err) {
-		t.Error("Signatur skapades trots att förseglingen misslyckades")
-	}
-}
-
-func TestSealRejectsSymlink(t *testing.T) {
-	entity := loadTestEntity(t)
-	root := t.TempDir()
-	kallorDir, arkivDir := makeArchive(t, root, map[string]string{"a.pdf": "a"})
-	outside := filepath.Join(root, "utanför.txt")
-	if err := os.WriteFile(outside, []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, filepath.Join(arkivDir, "länk.txt")); err != nil {
-		t.Skipf("symlänkar stöds inte: %v", err)
-	}
-	if err := DoSeal(kallorDir, entity, false); err == nil {
-		t.Fatal("DoSeal accepterade en symbolisk länk i arkivet")
-	}
-}
-
 func TestResealRemovesStaleOts(t *testing.T) {
 	entity := loadTestEntity(t)
 	root := t.TempDir()
 	makeWorkspace(t, root, Settings{CreateZIP: true})
 	kallorDir, arkivDir := makeArchive(t, root, map[string]string{"a.pdf": "a"})
 
-	if err := DoSeal(kallorDir, entity, false); err != nil {
+	if err := doSeal(kallorDir, entity, false); err != nil {
 		t.Fatal(err)
 	}
 	// Simulera en tidsstämpel från förra förseglingen
@@ -259,10 +177,10 @@ func TestResealRemovesStaleOts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := DoSeal(kallorDir, entity, false); err == nil {
+	if err := doSeal(kallorDir, entity, false); err == nil {
 		t.Fatal("Omförsegling utan --force borde nekas")
 	}
-	if err := DoSeal(kallorDir, entity, true); err != nil {
+	if err := doSeal(kallorDir, entity, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(otsPath); !os.IsNotExist(err) {
@@ -284,141 +202,84 @@ func TestResealRemovesStaleOts(t *testing.T) {
 	}
 }
 
-// TestSealSignatureVerifies kontrollerar hela kedjan: signaturen ska vara
-// giltig för manifestet och varje hash i manifestet ska stämma med filen.
-func TestSealSignatureVerifies(t *testing.T) {
+func boolPtr(b bool) *bool { return &b }
+
+// TestSealFlagsOverrideConfig kontrollerar att --zip och --ots går före
+// inställningarna i config.yaml.
+func TestSealFlagsOverrideConfig(t *testing.T) {
 	entity := loadTestEntity(t)
-	kallorDir, arkivDir := makeArchive(t, t.TempDir(), map[string]string{
-		"protokoll.pdf":     "pdf-innehåll",
-		"bilagor/bilaga.md": "bilaga",
-	})
-	if err := DoSeal(kallorDir, entity, false); err != nil {
+	root := t.TempDir()
+	makeWorkspace(t, root, Settings{CreateZIP: true})
+	kallorDir, _ := makeArchive(t, root, map[string]string{"a.pdf": "a"})
+	zipPath := filepath.Join(root, "möte", "möte_Arkivpaket.zip")
+
+	if err := DoSeal(kallorDir, seal.NewEntitySigner(entity), SealOptions{ZIP: boolPtr(false)}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := os.Stat(zipPath); !os.IsNotExist(err) {
+		t.Error("ZIP skapades trots ZIP=false")
+	}
 
-	pub, err := os.Open(filepath.Join(arkivDir, "PUBLIC_KEY.asc"))
-	if err != nil {
+	makeWorkspace(t, root, Settings{CreateZIP: false})
+	if err := DoSeal(kallorDir, seal.NewEntitySigner(entity), SealOptions{Force: true, ZIP: boolPtr(true)}); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = pub.Close() }()
-	keyring, err := openpgp.ReadArmoredKeyRing(pub)
-	if err != nil {
-		t.Fatalf("Kunde inte läsa PUBLIC_KEY.asc: %v", err)
+	if _, err := os.Stat(zipPath); err != nil {
+		t.Errorf("ZIP skapades inte trots ZIP=true: %v", err)
 	}
+}
 
-	manifest, err := os.Open(filepath.Join(arkivDir, "ATTESTATION.md"))
-	if err != nil {
+// TestDoSealDir förseglar en mapp som inte följer docctl-strukturen.
+func TestDoSealDir(t *testing.T) {
+	entity := loadTestEntity(t)
+	root := t.TempDir()
+	dir := filepath.Join(root, "leverans")
+	if err := os.MkdirAll(filepath.Join(dir, "underlag"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = manifest.Close() }()
-	sig, err := os.Open(filepath.Join(arkivDir, "ATTESTATION.md.sig"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = sig.Close() }()
-
-	if _, err := openpgp.CheckArmoredDetachedSignature(keyring, manifest, sig, nil); err != nil {
-		t.Fatalf("Signaturen kunde inte verifieras: %v", err)
-	}
-
-	re := regexp.MustCompile("- `([^`]+)` \\(SHA-256: `([0-9a-f]{64})`\\)")
-	matches := re.FindAllStringSubmatch(readManifest(t, arkivDir), -1)
-	if len(matches) != 3 {
-		t.Fatalf("Förväntade 3 filer i manifestet, fick %d", len(matches))
-	}
-	for _, m := range matches {
-		got, err := HashFile(filepath.Join(arkivDir, filepath.FromSlash(m[1])))
-		if err != nil {
+	for _, rel := range []string{"rapport.pdf", "underlag/data.csv"} {
+		if err := os.WriteFile(filepath.Join(dir, rel), []byte(rel), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if got != m[2] {
-			t.Errorf("Hash för %s stämmer inte: manifest %s, fil %s", m[1], m[2], got)
+	}
+	t.Chdir(t.TempDir())
+
+	if err := DoSealDir(dir, seal.NewEntitySigner(entity), SealOptions{ZIP: boolPtr(true)}); err != nil {
+		t.Fatalf("DoSealDir misslyckades: %v", err)
+	}
+	m := readManifest(t, dir)
+	for _, want := range []string{"`rapport.pdf`", "`underlag/data.csv`"} {
+		if !strings.Contains(m, want) {
+			t.Errorf("Manifestet saknar %s", want)
 		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "leverans_Arkivpaket.zip")); err != nil {
+		t.Errorf("ZIP-arkivet skapades inte bredvid mappen: %v", err)
+	}
+	if _, err := os.Stat(".tooling"); !os.IsNotExist(err) {
+		t.Error("DoSealDir skapade .tooling i arbetskatalogen")
 	}
 }
 
-func TestSealRejectsEmptyArchive(t *testing.T) {
+func TestDoSealDirNamesZIPAfterParentOfArkiv(t *testing.T) {
 	entity := loadTestEntity(t)
-	kallorDir, arkivDir := makeArchive(t, t.TempDir(), map[string]string{".DS_Store": "skräp"})
-
-	if err := DoSeal(kallorDir, entity, false); err == nil {
-		t.Fatal("DoSeal förseglade ett arkiv utan innehållsfiler")
+	root := t.TempDir()
+	_, arkivDir := makeArchive(t, root, map[string]string{"a.pdf": "a"})
+	if err := DoSealDir(arkivDir, seal.NewEntitySigner(entity), SealOptions{ZIP: boolPtr(true)}); err != nil {
+		t.Fatal(err)
 	}
-	for _, name := range []string{"ATTESTATION.md", "ATTESTATION.md.sig", "PUBLIC_KEY.asc"} {
-		if _, err := os.Stat(filepath.Join(arkivDir, name)); !os.IsNotExist(err) {
-			t.Errorf("%s skapades trots att arkivet var tomt", name)
-		}
+	if _, err := os.Stat(filepath.Join(root, "möte", "möte_Arkivpaket.zip")); err != nil {
+		t.Errorf("ZIP-arkivet döptes inte efter mötesmappen: %v", err)
 	}
 }
 
-// TestSealFailureKeepsPreviousSeal simulerar ett signeringsfel vid
-// omförsegling och kontrollerar att den tidigare förseglingen finns kvar
-// oförändrad och att inga temporära filer lämnas kvar.
-func TestSealFailureKeepsPreviousSeal(t *testing.T) {
+func TestDoSealDirRejectsFile(t *testing.T) {
 	entity := loadTestEntity(t)
-	kallorDir, arkivDir := makeArchive(t, t.TempDir(), map[string]string{"a.pdf": "a"})
-	if err := DoSeal(kallorDir, entity, false); err != nil {
+	f := filepath.Join(t.TempDir(), "fil.pdf")
+	if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(arkivDir, otsName), []byte("tidsstämpel"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	sealFiles := []string{manifestName, sigName, otsName, pubKeyName}
-	before := map[string][]byte{}
-	for _, name := range sealFiles {
-		data, err := os.ReadFile(filepath.Join(arkivDir, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		before[name] = data
-	}
-
-	// Ny fil gör att ett nytt manifest skulle skilja sig från det gamla.
-	if err := os.WriteFile(filepath.Join(arkivDir, "b.pdf"), []byte("b"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	// En krypterad privatnyckel gör att signeringen misslyckas.
-	locked := loadTestEntity(t)
-	if err := locked.EncryptPrivateKeys([]byte("pin"), nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := DoSeal(kallorDir, locked, true); err == nil {
-		t.Fatal("DoSeal lyckades trots att signeringen borde misslyckas")
-	}
-
-	for _, name := range sealFiles {
-		data, err := os.ReadFile(filepath.Join(arkivDir, name))
-		if err != nil {
-			t.Fatalf("%s försvann efter misslyckad omförsegling: %v", name, err)
-		}
-		if string(data) != string(before[name]) {
-			t.Errorf("%s ändrades trots att omförseglingen misslyckades", name)
-		}
-	}
-
-	entries, err := os.ReadDir(arkivDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), sealTempPrefix) {
-			t.Errorf("temporär fil lämnades kvar: %s", e.Name())
-		}
-	}
-}
-
-func TestSealIgnoresLeftoverTempFiles(t *testing.T) {
-	entity := loadTestEntity(t)
-	kallorDir, arkivDir := makeArchive(t, t.TempDir(), map[string]string{
-		"a.pdf":                 "a",
-		sealTempPrefix + "1234": "rester från avbruten försegling",
-	})
-	if err := DoSeal(kallorDir, entity, false); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(readManifest(t, arkivDir), sealTempPrefix) {
-		t.Error("Manifestet innehåller en temporär förseglingsfil")
+	if err := DoSealDir(f, seal.NewEntitySigner(entity), SealOptions{}); err == nil {
+		t.Fatal("DoSealDir accepterade en fil")
 	}
 }

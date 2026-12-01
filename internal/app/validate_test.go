@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"docctl/internal/assets"
+	"github.com/Holatae/docctl/internal/assets"
 )
 
 func TestValidateOrgID(t *testing.T) {

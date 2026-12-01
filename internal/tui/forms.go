@@ -1,9 +1,9 @@
 package tui
 
 import (
-	"docctl/internal/app"
-	"docctl/internal/keys"
 	"fmt"
+	"github.com/Holatae/docctl/internal/app"
+	"github.com/Holatae/docctl/internal/keys"
 	"io/fs"
 	"os"
 	"path/filepath"

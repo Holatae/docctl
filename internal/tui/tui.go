@@ -7,9 +7,10 @@ import (
 	"strings"
 	"time"
 
-	"docctl/internal/app"
-	"docctl/internal/assets"
-	"docctl/internal/keys"
+	"github.com/Holatae/docctl/internal/app"
+	"github.com/Holatae/docctl/internal/assets"
+	"github.com/Holatae/docctl/internal/keys"
+	"github.com/Holatae/docctl/pkg/seal"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 	tea "github.com/charmbracelet/bubbletea"
@@ -585,7 +586,7 @@ func (m mainModel) updateEnterPinForSeal(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Batch(cmds...)
 		}
 
-		if err := app.DoSeal(filepath.Join(m.selectedOrg.Id, m.selectedDocumentToSeal, "källor"), entity, m.force); err != nil {
+		if err := app.DoSeal(filepath.Join(m.selectedOrg.Id, m.selectedDocumentToSeal, "källor"), seal.NewEntitySigner(entity), app.SealOptions{Force: m.force, Log: os.Stdout}); err != nil {
 			fmt.Println(err)
 		}
 		m.force = false

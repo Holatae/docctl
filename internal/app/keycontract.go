@@ -5,8 +5,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"docctl/internal/assets"
-	"docctl/internal/keys"
+	"github.com/Holatae/docctl/internal/assets"
+	"github.com/Holatae/docctl/internal/keys"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/ProtonMail/go-crypto/openpgp/armor"

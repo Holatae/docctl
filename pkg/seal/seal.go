@@ -1,0 +1,340 @@
+// Package seal förseglar en mapp med filer: den räknar ut SHA-256 för varje
+// fil, skriver ett manifest (ATTESTATION.md), signerar manifestet med OpenPGP
+// och kan valfritt tidsstämpla signaturen med OpenTimestamps och paketera
+// allt i ett ZIP-arkiv.
+//
+// Paketet är fristående från docctl:s mappstruktur och konfiguration och
+// skriver ingenting till stdout. Förlopp kan loggas via Options.Log.
+package seal
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+// Filnamn i arkivroten som tillhör själva förseglingen.
+const (
+	ManifestName  = "ATTESTATION.md"
+	SignatureName = "ATTESTATION.md.sig"
+	TimestampName = "ATTESTATION.md.sig.ots"
+	PublicKeyName = "PUBLIC_KEY.asc"
+
+	// tempPrefix används för temporära filer under förseglingen.
+	tempPrefix = ".docctl-seal-"
+)
+
+var (
+	// ErrAlreadySealed returneras när mappen redan har en signatur och
+	// Options.Force inte är satt.
+	ErrAlreadySealed = errors.New("arkivet är redan förseglat")
+	// ErrEmpty returneras när mappen saknar filer att försegla.
+	ErrEmpty = errors.New("arkivet är tomt, det finns inget att försegla")
+)
+
+// Texts är de mänskligt läsbara texterna i manifestet.
+type Texts struct {
+	Title       string
+	SealedAt    string
+	Attestation string
+	Contents    string
+}
+
+// SwedishTexts är standardtexterna.
+var SwedishTexts = Texts{
+	Title:       "Arkivmanifest",
+	SealedAt:    "Förseglat",
+	Attestation: "Undertecknad intygar härmed att nedanstående filer\nutgör det formellt justerade och godkända dokumentet.",
+	Contents:    "Arkivinnehåll",
+}
+
+// EnglishTexts är engelska texter för manifestet.
+var EnglishTexts = Texts{
+	Title:       "Archive manifest",
+	SealedAt:    "Sealed",
+	Attestation: "The undersigned hereby certifies that the files listed below\nconstitute the formally approved document.",
+	Contents:    "Archive contents",
+}
+
+// Options styr förseglingen. Nollvärdet förseglar utan tidsstämpel och ZIP.
+type Options struct {
+	// Force tillåter omförsegling av en mapp som redan är förseglad.
+	Force bool
+	// OTS tidsstämplar signaturen med OpenTimestamps om programmet ots finns.
+	OTS bool
+	// ZIPPath är sökvägen till ett ZIP-arkiv som skapas efter förseglingen.
+	// Tomt betyder inget ZIP. Sökvägen får inte ligga i den förseglade mappen.
+	ZIPPath string
+	// Exclude utesluter filer och mappar (relativ sökväg med '/') från
+	// manifestet, utöver förseglingsfilerna och systemfiler som .DS_Store.
+	Exclude func(rel string) bool
+	// Now ger förseglingstiden. nil betyder time.Now.
+	Now func() time.Time
+	// Texts är manifestets texter. nil betyder SwedishTexts.
+	Texts *Texts
+	// Log tar emot förloppsmeddelanden. nil betyder inga meddelanden.
+	Log io.Writer
+}
+
+// FileEntry är en fil i manifestet.
+type FileEntry struct {
+	// Path är sökvägen relativt den förseglade mappen, med '/'.
+	Path string
+	// SHA256 är filens SHA-256 som hex med gemener.
+	SHA256 string
+}
+
+// Result beskriver en genomförd försegling.
+type Result struct {
+	// Dir är den förseglade mappens absoluta sökväg.
+	Dir string
+	// SealedAt är tiden som står i manifestet.
+	SealedAt time.Time
+	// Fingerprint är signerarens fullständiga fingeravtryck.
+	Fingerprint string
+	// Files är manifestets innehåll, sorterat på sökväg.
+	Files []FileEntry
+	// Timestamped är sant om en OpenTimestamps-fil skapades.
+	Timestamped bool
+	// ZIPPath är sökvägen till det skapade ZIP-arkivet, eller tomt.
+	ZIPPath string
+	// Warnings innehåller problem som inte stoppade förseglingen, t.ex. att
+	// ots saknas.
+	Warnings []string
+}
+
+// Seal förseglar alla filer i dir. Manifest, signatur och publik nyckel
+// förbereds i minnet och ersätter de gamla filerna först när allt har
+// lyckats, så att ett fel aldrig lämnar ett tidigare förseglat arkiv utan
+// giltig signatur.
+//
+// Misslyckas ZIP-paketeringen returneras både ett Result och ett fel:
+// förseglingen är då klar men paketet saknas.
+func Seal(dir string, signer Signer, opts Options) (*Result, error) {
+	if signer == nil {
+		return nil, errors.New("ingen signeringsnyckel angiven")
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, fmt.Errorf("ogiltig sökväg: %w", err)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return nil, fmt.Errorf("hittar inte mappen som ska förseglas: %w", err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("%s är inte en mapp", dir)
+	}
+
+	sigPath := filepath.Join(dir, SignatureName)
+	if _, err := os.Stat(sigPath); err == nil && !opts.Force {
+		return nil, ErrAlreadySealed
+	}
+
+	zipPath := ""
+	if opts.ZIPPath != "" {
+		zipPath, err = filepath.Abs(opts.ZIPPath)
+		if err != nil {
+			return nil, fmt.Errorf("ogiltig sökväg för ZIP: %w", err)
+		}
+		if rel, err := filepath.Rel(dir, zipPath); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return nil, errors.New("ZIP-arkivet får inte ligga i mappen som förseglas")
+		}
+	}
+
+	texts := SwedishTexts
+	if opts.Texts != nil {
+		texts = *opts.Texts
+	}
+	now := time.Now
+	if opts.Now != nil {
+		now = opts.Now
+	}
+	logf := func(format string, args ...any) {
+		if opts.Log != nil {
+			_, _ = fmt.Fprintf(opts.Log, format+"\n", args...)
+		}
+	}
+
+	logf("🔒 Förseglar arkivet...")
+
+	files, err := collectFiles(dir, opts.Exclude)
+	if err != nil {
+		return nil, err
+	}
+	if len(files) == 0 {
+		return nil, ErrEmpty
+	}
+
+	logf("   -> Exporterar signeringsnyckel (Public Key)...")
+	pubKey, err := signer.PublicKey()
+	if err != nil {
+		return nil, err
+	}
+
+	entries := []FileEntry{{PublicKeyName, hashBytes(pubKey)}}
+	for _, rel := range files {
+		sum, err := HashFile(filepath.Join(dir, filepath.FromSlash(rel)))
+		if err != nil {
+			return nil, fmt.Errorf("kunde inte hasha %s: %w", rel, err)
+		}
+		entries = append(entries, FileEntry{rel, sum})
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
+
+	res := &Result{
+		Dir:         dir,
+		SealedAt:    now(),
+		Fingerprint: signer.Fingerprint(),
+		Files:       entries,
+	}
+
+	manifest := buildManifest(entries, res.SealedAt, texts)
+	sig, err := signer.SignDetached(manifest)
+	if err != nil {
+		return nil, err
+	}
+
+	// Allt är förberett. Signaturen byts sist så att den aldrig pekar på ett
+	// manifest som inte är färdigskrivet.
+	if err := replaceFiles(dir, []namedData{
+		{PublicKeyName, pubKey},
+		{ManifestName, manifest},
+		{SignatureName, sig},
+	}); err != nil {
+		return nil, err
+	}
+
+	// En tidsstämpel från en tidigare försegling hör till den gamla
+	// signaturen och får inte ligga kvar.
+	otsPath := filepath.Join(dir, TimestampName)
+	if err := os.Remove(otsPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("kunde inte ta bort gammal tidsstämpel: %w", err)
+	}
+
+	// OpenTimestamps körs före ZIP så att .ots-filen kommer med i paketet.
+	if opts.OTS {
+		logf("   -> Söker efter OpenTimestamps för oantastligt tidsbevis...")
+		if _, err := exec.LookPath("ots"); err != nil {
+			res.Warnings = append(res.Warnings, "programmet 'ots' (opentimestamps-client) saknas, ingen tidsstämpel skapades")
+			logf("   💡 Tips: Installera 'opentimestamps-client' för att få gratis, kryptografiska tidsstämplar!")
+		} else {
+			logf("   -> 'ots' hittades! Tidsstämplar manifestet mot Bitcoin-nätverket...")
+			if err := runOTS(sigPath); err != nil {
+				res.Warnings = append(res.Warnings, fmt.Sprintf("OpenTimestamps misslyckades: %v", err))
+				logf("   ⚠️ OpenTimestamps misslyckades, hoppar över tidsstämpel: %v", err)
+			} else {
+				res.Timestamped = true
+				logf("   ✅ Tidsstämpel skapad (.ots-fil sparad i arkivet).")
+			}
+		}
+	}
+
+	if zipPath != "" {
+		logf("   -> Paketerar AIP (Archival Information Package)...")
+		rels := append([]string{}, files...)
+		rels = append(rels, PublicKeyName, ManifestName, SignatureName)
+		if res.Timestamped {
+			rels = append(rels, TimestampName)
+		}
+		sort.Strings(rels)
+		if err := writeZip(dir, rels, zipPath); err != nil {
+			return res, fmt.Errorf("arkivet förseglades men ZIP-paketet kunde inte skapas: %w", err)
+		}
+		res.ZIPPath = zipPath
+		logf("   -> ZIP sparad som: %s", filepath.Base(zipPath))
+	}
+
+	logf("✅ Arkivet är låst och signerat.")
+	return res, nil
+}
+
+// buildManifest returnerar innehållet i ATTESTATION.md.
+func buildManifest(entries []FileEntry, sealedAt time.Time, texts Texts) []byte {
+	var b bytes.Buffer
+	fmt.Fprintf(&b, "# %s\n\n", texts.Title)
+	fmt.Fprintf(&b, "**%s:** %s\n\n", texts.SealedAt, sealedAt.Format("2006-01-02 15:04:05"))
+	b.WriteString(strings.TrimRight(texts.Attestation, "\n") + "\n\n")
+	fmt.Fprintf(&b, "### %s:\n", texts.Contents)
+	for _, e := range entries {
+		fmt.Fprintf(&b, "- `%s` (SHA-256: `%s`)\n", e.Path, e.SHA256)
+	}
+	return b.Bytes()
+}
+
+func runOTS(sigPath string) error {
+	cmd := exec.Command("ots", "stamp", sigPath)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return nil
+}
+
+type namedData struct {
+	name string
+	data []byte
+}
+
+// replaceFiles skriver alla filer till temporära filer i dir och byter sedan
+// plats på dem med os.Rename i den ordning de anges. Går något fel innan
+// bytet tas de temporära filerna bort och mappen lämnas orörd.
+func replaceFiles(dir string, files []namedData) (err error) {
+	temps := make([]string, 0, len(files))
+	defer func() {
+		if err != nil {
+			for _, t := range temps {
+				_ = os.Remove(t)
+			}
+		}
+	}()
+
+	for _, nf := range files {
+		f, err := os.CreateTemp(dir, tempPrefix+"*")
+		if err != nil {
+			return fmt.Errorf("kunde inte skapa temporär fil för %s: %w", nf.name, err)
+		}
+		temps = append(temps, f.Name())
+		if _, err := f.Write(nf.data); err != nil {
+			_ = f.Close()
+			return fmt.Errorf("kunde inte skriva %s: %w", nf.name, err)
+		}
+		if err := f.Sync(); err != nil {
+			_ = f.Close()
+			return fmt.Errorf("kunde inte skriva %s till disk: %w", nf.name, err)
+		}
+		if err := f.Close(); err != nil {
+			return fmt.Errorf("kunde inte stänga %s: %w", nf.name, err)
+		}
+		if err := os.Chmod(f.Name(), 0o644); err != nil {
+			return fmt.Errorf("kunde inte sätta rättigheter på %s: %w", nf.name, err)
+		}
+	}
+
+	for i, nf := range files {
+		if err := os.Rename(temps[i], filepath.Join(dir, nf.name)); err != nil {
+			return fmt.Errorf("kunde inte ersätta %s: %w", nf.name, err)
+		}
+	}
+	syncDir(dir)
+	return nil
+}
+
+// syncDir försöker skriva mappens metadata (nya namn) till disk. Det stöds
+// inte på alla plattformar, så fel ignoreras.
+func syncDir(dir string) {
+	d, err := os.Open(dir)
+	if err != nil {
+		return
+	}
+	_ = d.Sync()
+	_ = d.Close()
+}

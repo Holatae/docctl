@@ -1,8 +1,8 @@
 package app
 
 import (
-	"docctl/internal/assets"
 	"fmt"
+	"github.com/Holatae/docctl/internal/assets"
 	"os"
 	"os/exec"
 	"path/filepath"

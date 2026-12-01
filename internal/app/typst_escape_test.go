@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"docctl/internal/assets"
-	"docctl/internal/keys"
+	"github.com/Holatae/docctl/internal/assets"
+	"github.com/Holatae/docctl/internal/keys"
 )
 
 // Värden som skulle bryta en Typst-sträng eller köras som kod om de

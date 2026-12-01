@@ -1,4 +1,4 @@
-module docctl
+module github.com/Holatae/docctl
 
 go 1.26.2
 

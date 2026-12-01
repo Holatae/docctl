@@ -3,7 +3,7 @@ package keys_test
 import (
 	"testing"
 
-	"docctl/internal/keys"
+	"github.com/Holatae/docctl/internal/keys"
 )
 
 func TestValidatePIN(t *testing.T) {
