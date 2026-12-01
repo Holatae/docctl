@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/charmbracelet/huh"
 )
@@ -179,8 +180,8 @@ func createGenerateKeyForm(orgs map[string]app.Association) *huh.Form {
 func askForNewOrgDetailsForm() *huh.Form {
 	return huh.NewForm(
 		huh.NewGroup(
-			huh.NewInput().Title("Kortnamn/ID (t.ex. SVDK):").Key("org_id"),
-			huh.NewInput().Title("Fullt namn:").Key("org_name"),
+			huh.NewInput().Title("Kortnamn/ID (t.ex. SVDK):").Key("org_id").Validate(app.ValidateOrgID),
+			huh.NewInput().Title("Fullt namn:").Key("org_name").Validate(notEmpty("Namnet")),
 			huh.NewInput().Title("Org.Nr:").Key("org_number"),
 		),
 	)
@@ -315,12 +316,26 @@ func createFirstRunForm() *huh.Form {
 	)
 }
 
-func genericInputForm(title string, key string) *huh.Form {
-	return huh.NewForm(
-		huh.NewGroup(
-			huh.NewInput().Title(title).Key(key),
-		),
-	)
+func genericInputForm(title string, key string, validate func(string) error) *huh.Form {
+	input := huh.NewInput().Title(title).Key(key)
+	if validate != nil {
+		input = input.Validate(validate)
+	}
+	return huh.NewForm(huh.NewGroup(input))
+}
+
+// validName returnerar en validator för namn som används som mappnamn.
+func validName(what string) func(string) error {
+	return func(s string) error { return app.ValidateName(s, what) }
+}
+
+func notEmpty(what string) func(string) error {
+	return func(s string) error {
+		if strings.TrimSpace(s) == "" {
+			return fmt.Errorf("%s får inte vara tomt", what)
+		}
+		return nil
+	}
 }
 
 func listAllDocumentsFromAssociation(cwd string, org app.Association) *huh.Form {

@@ -147,3 +147,24 @@ func TestKeyMeta_Fields(t *testing.T) {
 		t.Error("Created är noll")
 	}
 }
+
+func TestListKeysForOrg_PrefixCollision(t *testing.T) {
+	dir := t.TempDir()
+	pin := []byte("pin")
+
+	fp, err := keys.GenerateKey(dir, "Test", "Alice", "Roll", "a@b.com", pin, nil)
+	if err != nil {
+		t.Fatalf("GenerateKey Test: %v", err)
+	}
+	if _, err := keys.GenerateKey(dir, "Test_2", "Bob", "Roll", "b@b.com", pin, nil); err != nil {
+		t.Fatalf("GenerateKey Test_2: %v", err)
+	}
+
+	metas, err := keys.ListKeysForOrg(dir, "Test")
+	if err != nil {
+		t.Fatalf("ListKeysForOrg: %v", err)
+	}
+	if len(metas) != 1 || metas[0].ShortFP != fp {
+		t.Fatalf("förväntade bara nyckeln för Test, fick %+v", metas)
+	}
+}
