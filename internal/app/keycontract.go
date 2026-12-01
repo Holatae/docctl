@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"docctl/internal/assets"
 	"docctl/internal/keys"
@@ -57,29 +56,46 @@ func GenerateKeyContract(projectRoot string, meta keys.KeyMeta, orgName, orgNumb
 		giltigTill = meta.ExpiresAt.Format("2006-01-02")
 	}
 
-	content := string(templateData)
-	content = strings.ReplaceAll(content, "{{ORG_NAMN}}", orgName)
-	content = strings.ReplaceAll(content, "{{ORG_NUMMER}}", orgNumber)
-	content = strings.ReplaceAll(content, "{{NAMN}}", meta.Name)
-	content = strings.ReplaceAll(content, "{{ETIKETT}}", meta.Label)
-	content = strings.ReplaceAll(content, "{{EMAIL}}", strings.ReplaceAll(meta.Email, "@", "\\@"))
-	content = strings.ReplaceAll(content, "{{FINGERAVTRYCK}}", meta.ShortFP)
-	content = strings.ReplaceAll(content, "{{SKAPAD}}", meta.Created.Format("2006-01-02"))
-	content = strings.ReplaceAll(content, "{{GILTIG_TILL}}", giltigTill)
-	content = strings.ReplaceAll(content, "{{NYCKEL_KATALOG}}", keyDirURL)
+	// Värdena skickas som data (sys.inputs) i stället för att klistras in i
+	// Typst-koden, så att tecken som ", ], # eller @ aldrig tolkas som kod.
+	inputs := []struct{ key, value string }{
+		{"org_namn", orgName},
+		{"org_nummer", orgNumber},
+		{"namn", meta.Name},
+		{"etikett", meta.Label},
+		{"email", meta.Email},
+		{"fingeravtryck", meta.ShortFP},
+		{"skapad", meta.Created.Format("2006-01-02")},
+		{"giltig_till", giltigTill},
+		{"nyckel_katalog", keyDirURL},
+	}
 
-	// Skriv ifylld mall bredvid karna.typ så Typst-importen fungerar
+	// Mallen måste ligga bredvid karna.typ för att Typst-importen ska fungera.
+	// En unik fil gör att samtidiga körningar inte skriver över varandra.
 	mallarDir := filepath.Join(projectRoot, ".tooling", "mallar")
-	tempPath := filepath.Join(mallarDir, "kontrakt_temp.typ")
-	if err := os.WriteFile(tempPath, []byte(content), 0644); err != nil {
+	tmp, err := os.CreateTemp(mallarDir, "kontrakt_*.typ")
+	if err != nil {
+		return "", fmt.Errorf("kunde inte skapa tillfällig kontraktsfil: %w", err)
+	}
+	tempPath := tmp.Name()
+	defer func() { _ = os.Remove(tempPath) }()
+	if _, err := tmp.Write(templateData); err != nil {
+		_ = tmp.Close()
 		return "", fmt.Errorf("kunde inte skriva tillfällig kontraktsfil: %w", err)
 	}
-	defer func() { _ = os.Remove(tempPath) }()
+	if err := tmp.Close(); err != nil {
+		return "", fmt.Errorf("kunde inte skriva tillfällig kontraktsfil: %w", err)
+	}
 
 	outputPath := filepath.Join(projectRoot, ".keys",
 		fmt.Sprintf("%s_%s_kontrakt.pdf", meta.OrgID, meta.ShortFP))
 
-	if err := RunCmd("typst", "compile", tempPath, outputPath); err != nil {
+	args := []string{"compile"}
+	for _, in := range inputs {
+		args = append(args, "--input", in.key+"="+in.value)
+	}
+	args = append(args, tempPath, outputPath)
+	if err := RunCmd("typst", args...); err != nil {
 		return "", fmt.Errorf("kunde inte kompilera nyckelkontrakt: %w", err)
 	}
 
