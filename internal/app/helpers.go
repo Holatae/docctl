@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // RunCmd runs a given command in the terminal
@@ -158,6 +159,18 @@ func createOrgTemplateFiles(projRoot, orgID, orgName, orgNumber string) error {
 // CreateOrganization är huvudfunktionen för att skapa en ny förening.
 // Den skapar konfigurationen och genererar standardmallar.
 func CreateOrganization(projRoot, orgID, orgName, orgNumber string) error {
+	if err := ValidateOrgID(orgID); err != nil {
+		return err
+	}
+	if err := validateText(orgName, "föreningens namn"); err != nil {
+		return err
+	}
+	for _, r := range orgNumber {
+		if unicode.IsControl(r) {
+			return fmt.Errorf("organisationsnumret får inte innehålla radbrytningar eller andra styrtecken")
+		}
+	}
+
 	// 1. Ladda befintlig konfiguration
 	cfg, err := LoadConfig(projRoot)
 	if err != nil {
@@ -432,8 +445,14 @@ func writeNewFile(path string, data []byte) (err error) {
 }
 
 func CreateProtokoll(cwd string, orgId string, body string, date string) error {
-	if len(date) < 4 {
-		return fmt.Errorf("date is too short")
+	if err := ValidateName(orgId, "föreningens kortnamn"); err != nil {
+		return err
+	}
+	if err := ValidateName(body, "organets namn"); err != nil {
+		return err
+	}
+	if err := ValidateDate(date); err != nil {
+		return err
 	}
 
 	cfg, err := LoadConfig(cwd)
@@ -471,11 +490,17 @@ func CreateProtokoll(cwd string, orgId string, body string, date string) error {
 }
 
 func CreateGuidanceDocuments(cwd string, orgId string, subcategory string, docName string) error {
+	if err := ValidateName(orgId, "föreningens kortnamn"); err != nil {
+		return err
+	}
 	base := filepath.Join(cwd, orgId, "Grundakter", "Styrdokument")
 	return createGoverningDocument(base, subcategory, docName, "styrdokument")
 }
 
 func CreateOtherGoverningDocuments(cwd string, orgId string, category string, docName string) error {
+	if err := ValidateName(orgId, "föreningens kortnamn"); err != nil {
+		return err
+	}
 	base := filepath.Join(cwd, orgId, "Grundakter")
 	return createGoverningDocument(base, category, docName, "generisk")
 }
@@ -499,6 +524,9 @@ func ListFODTTemplates(cwd string) []string {
 // CreateFODTDocument creates a .fodt source file in källorDir.
 // templatePath is either "__blank__" (use embedded blank.fodt) or an absolute path to a .fodt template file.
 func CreateFODTDocument(källorDir, docName, templatePath string, embeddedFiles embed.FS) error {
+	if err := ValidateName(docName, "dokumentets namn"); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(källorDir, os.ModePerm); err != nil {
 		return fmt.Errorf("kunde inte skapa källmapp: %w", err)
 	}
@@ -522,6 +550,13 @@ func CreateFODTDocument(källorDir, docName, templatePath string, embeddedFiles 
 }
 
 func createGoverningDocument(baseDir string, category string, docName string, docTyp string) error {
+	if err := ValidateName(category, "kategorins namn"); err != nil {
+		return err
+	}
+	if err := ValidateName(docName, "dokumentets namn"); err != nil {
+		return err
+	}
+
 	safeCategory := strings.ReplaceAll(category, " ", "-")
 	safeDocName := strings.ReplaceAll(docName, " ", "-")
 

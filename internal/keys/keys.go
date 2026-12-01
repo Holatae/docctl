@@ -128,6 +128,11 @@ func ListKeysForOrg(projectRoot, orgID string) ([]KeyMeta, error) {
 		if err != nil {
 			continue
 		}
+		// Globben matchar även andra föreningar vars ID börjar likadant
+		// (t.ex. "Test" och "Test_2"), så jämför det exakta org-ID:t.
+		if meta.OrgID != orgID {
+			continue
+		}
 		result = append(result, meta)
 	}
 	return result, nil

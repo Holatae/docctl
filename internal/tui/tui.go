@@ -976,12 +976,12 @@ func (m mainModel) updateChooseBody(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch m.activeForm.GetString("selected_body") {
 		case "create_new":
 			m.state = stateCreateBody
-			m.activeForm = genericInputForm("Organets namn (t.ex. utbildningsutskott)", "name")
+			m.activeForm = genericInputForm("Organets namn (t.ex. utbildningsutskott)", "name", validName("Organets namn"))
 			cmds = append(cmds, m.activeForm.Init())
 		default:
 			m.selectedBody = m.activeForm.GetString("selected_body")
 			m.state = stateAskDateForm
-			m.activeForm = genericInputForm("Datum (ÅÅÅÅ-MM-DD):", "date")
+			m.activeForm = genericInputForm("Datum (ÅÅÅÅ-MM-DD):", "date", app.ValidateDate)
 			cmds = append(cmds, m.activeForm.Init())
 		}
 	}
@@ -1030,12 +1030,12 @@ func (m mainModel) updateChooseGoverningDocumentType(msg tea.Msg) (tea.Model, te
 		switch m.activeForm.GetString("selected_document_type") {
 		case "create_new":
 			m.state = stateCreateNewGoverningDocumentTypeForm
-			m.activeForm = genericInputForm("Kategorins namn (t.ex. Policy, Reglemente, Stadgar):", "name")
+			m.activeForm = genericInputForm("Kategorins namn (t.ex. Policy, Reglemente, Stadgar):", "name", validName("Kategorins namn"))
 			cmds = append(cmds, m.activeForm.Init())
 		default:
 			m.selectedGoverningDocType = m.activeForm.GetString("selected_document_type")
 			m.state = stateAskGoverningDocumentNameForm
-			m.activeForm = genericInputForm("Dokumentets/Filens namn (t.ex. IT-policy):", "name")
+			m.activeForm = genericInputForm("Dokumentets/Filens namn (t.ex. IT-policy):", "name", validName("Dokumentets namn"))
 			cmds = append(cmds, m.activeForm.Init())
 		}
 	}
@@ -1083,12 +1083,12 @@ func (m mainModel) updateChooseOtherDocumentType(msg tea.Msg) (tea.Model, tea.Cm
 		switch m.activeForm.GetString("selected_document_type") {
 		case "create_new":
 			m.state = stateChooseOtherDocumentCategoryNameForm
-			m.activeForm = genericInputForm("Kategorins namn (t.ex. Avtal, Motioner, Propositioner)", "name")
+			m.activeForm = genericInputForm("Kategorins namn (t.ex. Avtal, Motioner, Propositioner)", "name", validName("Kategorins namn"))
 			cmds = append(cmds, m.activeForm.Init())
 		default:
 			m.grundaktCategory = m.activeForm.GetString("selected_document_type")
 			m.state = stateCreateOtherDocumentTypeForm
-			m.activeForm = genericInputForm("Dokumentets/Filens namn (t.ex Motion angående xx)", "name")
+			m.activeForm = genericInputForm("Dokumentets/Filens namn (t.ex Motion angående xx)", "name", validName("Dokumentets namn"))
 			cmds = append(cmds, m.activeForm.Init())
 		}
 	}
