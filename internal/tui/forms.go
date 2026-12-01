@@ -140,6 +140,8 @@ func createPinInputForm() *huh.Form {
 }
 
 func createGenerateKeyForm(orgs map[string]app.Association) *huh.Form {
+	// pin delas mellan fälten så att bekräftelsen kan jämföras direkt.
+	var pin string
 	var orgOptions []huh.Option[string]
 	for _, org := range orgs {
 		if org.Name == "" {
@@ -160,8 +162,16 @@ func createGenerateKeyForm(orgs map[string]app.Association) *huh.Form {
 				huh.NewOption("3 år", "3y"),
 				huh.NewOption("Inget utgångsdatum", "none"),
 			),
-			huh.NewInput().Title("PIN-kod:").Key("pin").EchoMode(huh.EchoModePassword),
-			huh.NewInput().Title("Bekräfta PIN-kod:").Key("pin_confirm").EchoMode(huh.EchoModePassword),
+			huh.NewInput().Title("PIN-kod:").Key("pin").EchoMode(huh.EchoModePassword).
+				Description(fmt.Sprintf("Minst %d tecken. Skyddar nyckeln om .keys/ skulle läcka.", keys.MinPINLength)).
+				Value(&pin).Validate(keys.ValidatePIN),
+			huh.NewInput().Title("Bekräfta PIN-kod:").Key("pin_confirm").EchoMode(huh.EchoModePassword).
+				Validate(func(s string) error {
+					if s != pin {
+						return fmt.Errorf("PIN-koderna matchar inte")
+					}
+					return nil
+				}),
 		),
 	)
 }
