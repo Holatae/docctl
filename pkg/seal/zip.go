@@ -8,11 +8,11 @@ import (
 	"path/filepath"
 )
 
-// writeZip skapar ett ZIP-arkiv på zipPath med filerna rels (relativa
-// sökvägar med '/') från dir. Arkivet skrivs först till en temporär fil och
-// flyttas på plats när det är komplett, så att ett avbrutet försök aldrig
-// lämnar en halvfärdig ZIP-fil.
-func writeZip(dir string, rels []string, zipPath string) (err error) {
+// writeZip skapar ett ZIP-arkiv på zipPath med files. Namnen i arkivet är
+// manifestsökvägarna, så att ett uppackat arkiv matchar manifestet exakt.
+// Arkivet skrivs först till en temporär fil och flyttas på plats när det är
+// komplett, så att ett avbrutet försök aldrig lämnar en halvfärdig ZIP-fil.
+func writeZip(files []fileRef, zipPath string) (err error) {
 	tmp, err := os.CreateTemp(filepath.Dir(zipPath), tempPrefix+"*.zip")
 	if err != nil {
 		return fmt.Errorf("kunde inte skapa ZIP-filen: %w", err)
@@ -26,8 +26,8 @@ func writeZip(dir string, rels []string, zipPath string) (err error) {
 	}()
 
 	archive := zip.NewWriter(tmp)
-	for _, rel := range rels {
-		if err := addToZip(archive, dir, rel); err != nil {
+	for _, f := range files {
+		if err := addToZip(archive, f); err != nil {
 			_ = archive.Close()
 			return err
 		}
@@ -48,8 +48,8 @@ func writeZip(dir string, rels []string, zipPath string) (err error) {
 	return nil
 }
 
-func addToZip(archive *zip.Writer, dir, rel string) error {
-	path := filepath.Join(dir, filepath.FromSlash(rel))
+func addToZip(archive *zip.Writer, f fileRef) error {
+	rel, path := f.Path, f.disk
 	info, err := os.Stat(path)
 	if err != nil {
 		return fmt.Errorf("kunde inte läsa %s: %w", rel, err)
@@ -65,12 +65,12 @@ func addToZip(archive *zip.Writer, dir, rel string) error {
 	if err != nil {
 		return fmt.Errorf("kunde inte lägga till %s i ZIP: %w", rel, err)
 	}
-	f, err := os.Open(path)
+	src, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("kunde inte läsa %s: %w", rel, err)
 	}
-	defer func() { _ = f.Close() }()
-	if _, err := io.Copy(w, f); err != nil {
+	defer func() { _ = src.Close() }()
+	if _, err := io.Copy(w, src); err != nil {
 		return fmt.Errorf("kunde inte lägga till %s i ZIP: %w", rel, err)
 	}
 	return nil

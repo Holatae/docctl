@@ -192,6 +192,7 @@ func main() {
 	// Init behövs inte längre via argument nu när TUI ritar upp miljön så bra,
 	// men vi behåller rootCmd för gränssnittet.
 	orgCmd.AddCommand(orgAddCmd)
+	rootCmd.Version = app.Version()
 	rootCmd.AddCommand(buildCmd, sealCmd, initCmd, orgCmd, updateTemplatesCmd)
 	if err := rootCmd.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "Fel:", err)
