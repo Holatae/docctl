@@ -140,6 +140,13 @@ settings:
 # fungerar fortfarande men är osäker: PIN-koden hamnar i skalhistoriken och
 # syns för andra användare i processlistan.
 
+# Verifiera ett förseglat arkiv (mapp eller ZIP)
+./docctl verify <arkiv-mapp|zip> --fingerprint <fingeravtryck>
+# Flaggor:
+#   --fingerprint   Betrott fullständigt fingeravtryck (kan upprepas)
+#   --keyring       Fil med betrodda publika nycklar
+#   --no-ots        Hoppa över kontrollen av OpenTimestamps-stämpeln
+
 # Skapa en ny förening
 ./docctl org add [id] [namn] [organisationsnummer]
 
@@ -288,6 +295,26 @@ git från att konvertera radslut (t.ex. med `core.autocrlf=true` på Windows),
 vilket annars skulle ändra `ATTESTATION.md` och göra signaturen ogiltig. Har du
 ett äldre arbetsutrymme, kör `docctl init` igen eller lägg till raden själv.
 
+### Verifiera ett arkiv med docctl
+
+```bash
+docctl verify MIFF/Årsakter/2025/styrelsen/2025-05-05/arkiv \
+  --fingerprint "B45B 6781 8018 218A C5A6  89EA A15B E32D EB2C 51A0"
+docctl verify 2025-05-05_Arkivpaket.zip --keyring foreningens-nycklar.asc
+```
+
+`verify` kontrollerar signaturen, varje fils SHA-256 och att inga filer
+saknas eller har lagts till. Nyckelns giltighet bedöms vid
+signeringstillfället, så ett arkiv blir inte ogiltigt för att nyckeln har gått
+ut senare, men en nyckel som har återkallats som röjd underkänner alltid
+arkivet. Finns `ATTESTATION.md.sig.ots` och programmet `ots` kontrolleras även
+tidsstämpeln. Exit-koden är 0 om arkivet godkänns och 1 annars, så kommandot
+kan användas i skript och CI.
+
+Utan `--fingerprint` eller `--keyring` godkänns arkivet bara med förbehåll:
+signaturen kontrolleras då mot arkivets egen `PUBLIC_KEY.asc`, och det bevisar
+inte vem som har signerat.
+
 ### Verifiera ett arkiv manuellt
 
 `ATTESTATION.md` innehåller en maskinläsbar filförteckning i samma format som
@@ -309,8 +336,6 @@ bevisar inte vem som har signerat. Jämför nyckelns fullständiga fingeravtryck
 
 Formatet är beskrivet i [docs/manifest-format.md](docs/manifest-format.md),
 så att även andra program kan verifiera och skapa kompatibla arkiv.
-
-Ett inbyggt `docctl verify` är planerat (se issue #6).
 
 ---
 
@@ -356,6 +381,9 @@ res, err := seal.Seal("leverans/", seal.NewEntitySigner(entity), seal.Options{
 	Exclude: func(rel string) bool { return strings.HasSuffix(rel, ".tmp") },
 })
 ```
+
+Ett arkiv verifieras med `seal.Verify(path, seal.VerifyOptions{...})`, som
+returnerar en `*seal.Report`. Manifestet kan tolkas med `seal.ParseManifest`.
 
 `Signer` är ett gränssnitt, så signeringen kan göras med en
 `*openpgp.Entity` (`NewEntitySigner`), via gpg (`NewGPGSigner`) eller med en

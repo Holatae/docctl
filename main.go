@@ -117,6 +117,34 @@ func sealSigner(cmd *cobra.Command) (seal.Signer, error) {
 	return seal.NewEntitySigner(entity), nil
 }
 
+var verifyCmd = &cobra.Command{
+	Use:   "verify <arkiv-mapp|zip>",
+	Short: "Verifierar ett förseglat arkiv",
+	Long: `Verifierar ett förseglat arkiv: signaturen över ATTESTATION.md, varje fils
+SHA-256, att inga filer saknas eller har lagts till, och OpenTimestamps-
+stämpeln om programmet ots finns.
+
+Att signaturen stämmer mot arkivets egen PUBLIC_KEY.asc bevisar inte vem som
+har signerat. Ange därför fingeravtrycket från nyckelkontraktet med
+--fingerprint, eller betrodda nycklar med --keyring.
+
+Sökvägen kan vara arkiv-mappen, ett ZIP-arkivpaket, källor-mappen eller
+mötesmappen. Exit-koden är 0 om arkivet godkänns och 1 annars.`,
+	Example: `docctl verify MIFF/Årsakter/2025/styrelsen/2025-05-05/arkiv --fingerprint "B45B 6781 8018 218A C5A6  89EA A15B E32D EB2C 51A0"
+docctl verify 2025-05-05_Arkivpaket.zip --keyring foreningens-nycklar.asc`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		fps, _ := cmd.Flags().GetStringArray("fingerprint")
+		keyring, _ := cmd.Flags().GetString("keyring")
+		noOTS, _ := cmd.Flags().GetBool("no-ots")
+		return app.DoVerify(args[0], app.VerifyOptions{
+			Fingerprints: fps,
+			KeyringPath:  keyring,
+			OTS:          !noOTS,
+		}, os.Stdout)
+	},
+}
+
 var orgCmd = &cobra.Command{
 	Use:   "org",
 	Short: "Hanterar föreningar",
@@ -192,8 +220,12 @@ func main() {
 	// Init behövs inte längre via argument nu när TUI ritar upp miljön så bra,
 	// men vi behåller rootCmd för gränssnittet.
 	orgCmd.AddCommand(orgAddCmd)
+	verifyCmd.Flags().StringArray("fingerprint", nil, "Betrott fullständigt fingeravtryck (kan anges flera gånger)")
+	verifyCmd.Flags().String("keyring", "", "Fil med betrodda publika nycklar att verifiera mot i stället för arkivets PUBLIC_KEY.asc")
+	verifyCmd.Flags().Bool("no-ots", false, "Hoppa över kontrollen av OpenTimestamps-stämpeln")
+
 	rootCmd.Version = app.Version()
-	rootCmd.AddCommand(buildCmd, sealCmd, initCmd, orgCmd, updateTemplatesCmd)
+	rootCmd.AddCommand(buildCmd, sealCmd, verifyCmd, initCmd, orgCmd, updateTemplatesCmd)
 	if err := rootCmd.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "Fel:", err)
 		os.Exit(1)
