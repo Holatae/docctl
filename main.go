@@ -12,18 +12,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// ------------------------------------------
-// PAUSFUNKTIONEN (För att du ska hinna se loggarna)
-// ------------------------------------------
-
-// ============================================
-// FIRST RUN / ONBOARDING
-// ============================================
-
-// ============================================
-// LOGIK MOTOR (doBuild & doSeal)
-// ============================================
-
 // ============================================
 // CLI KOMMANDON
 // ============================================
@@ -33,87 +21,93 @@ var (
 )
 
 var rootCmd = &cobra.Command{
-	Use: "docctl",
-	Run: func(cmd *cobra.Command, args []string) {
-		if err := tui.StartTUI(); err != nil {
-			fmt.Fprintf(os.Stderr, "Fel: %v\n", err)
-			os.Exit(1)
-		}
+	Use:           "docctl",
+	SilenceUsage:  true,
+	SilenceErrors: true,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return tui.StartTUI()
 	},
 }
 
 var buildCmd = &cobra.Command{
-	Use:  "build [org] [sökväg]",
-	Args: cobra.ExactArgs(2),
-	Run: func(cmd *cobra.Command, args []string) {
-		err := app.DoBuild(args[1], forceBuild)
-		if err != nil {
-			fmt.Println(err)
-			os.Exit(1)
-		}
+	Use:     "build [sökväg-till-källor]",
+	Short:   "Bygger PDF/HTML/DOCX från källorna i en källor-mapp",
+	Example: "docctl build MIFF/Årsakter/2025/styrelsen/2025-05-05/källor",
+	Args:    cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return app.DoBuild(args[0], forceBuild)
 	},
 }
 
 var sealCmd = &cobra.Command{
-	Use:  "seal [sökväg]",
-	Args: cobra.ExactArgs(1),
-	Run: func(cmd *cobra.Command, args []string) {
+	Use:   "seal [sökväg-till-källor]",
+	Short: "Förseglar ett byggt arkiv",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
 		keyFile, _ := cmd.Flags().GetString("key-file")
 		pin, _ := cmd.Flags().GetString("pin")
 		entity, err := keys.LoadAndUnlock(keyFile, []byte(pin))
 		if err != nil {
-			fmt.Println("❌ Kunde inte ladda nyckel:", err)
-			os.Exit(1)
+			return fmt.Errorf("❌ Kunde inte ladda nyckel: %w", err)
 		}
-		if err := app.DoSeal(args[0], entity, forceSeal); err != nil {
-			fmt.Println(err)
-			os.Exit(1)
-		}
+		return app.DoSeal(args[0], entity, forceSeal)
 	},
 }
 
 var orgCmd = &cobra.Command{
-	Use:  "org [add] [short name] [long name] [org-number]",
-	Args: cobra.ExactArgs(4),
-	Run: func(cmd *cobra.Command, args []string) {
-		cwd, _ := os.Getwd()
-		if args[0] == "add" {
-			err := app.CreateOrganization(cwd, args[1], args[2], args[3])
-			if err != nil {
-				fmt.Println(err)
-				os.Exit(1)
-			}
-		}
+	Use:   "org",
+	Short: "Hanterar föreningar",
+	Args:  cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return cmd.Help()
 	},
-	Example: "doctl org add TestOrg \"Test Organization\" 802000-1234",
-	Short:   "Adds a new organization",
+}
+
+var orgAddCmd = &cobra.Command{
+	Use:     "add [kortnamn] [namn] [organisationsnummer]",
+	Short:   "Lägger till en ny förening",
+	Example: "docctl org add TestOrg \"Test Organization\" 802000-1234",
+	Args:    cobra.ExactArgs(3),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		return app.CreateOrganization(cwd, args[0], args[1], args[2])
+	},
 }
 
 var initCmd = &cobra.Command{
-	Use: "init",
-	Run: func(cmd *cobra.Command, args []string) {
-		cwd, _ := os.Getwd()
-		toolingDir := filepath.Join(cwd, ".tooling")
-		err := app.FirstTimeRun(toolingDir, cwd, assets.Files)
+	Use:   "init",
+	Short: "Initierar ett nytt arbetsutrymme i aktuell mapp",
+	Args:  cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		cwd, err := os.Getwd()
 		if err != nil {
-			_ = fmt.Errorf("error occurred while initializing tooling: %v", err)
-			os.Exit(1)
+			return err
 		}
+		toolingDir := filepath.Join(cwd, ".tooling")
+		if err := app.FirstTimeRun(toolingDir, cwd, assets.Files); err != nil {
+			return fmt.Errorf("kunde inte initiera arbetsutrymmet: %w", err)
+		}
+		return nil
 	},
-	Short: "Use for initialization of directory",
 }
 
 var updateTemplatesCmd = &cobra.Command{
 	Use:   "update-templates",
 	Short: "Skriver över alla inbyggda standardmallar i .tooling/mallar",
-	Run: func(cmd *cobra.Command, args []string) {
-		cwd, _ := os.Getwd()
-		err := app.UpdateTemplates(cwd, assets.Files)
+	Args:  cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		cwd, err := os.Getwd()
 		if err != nil {
-			fmt.Printf("Fel vid uppdatering av mallar: %v\n", err)
-			os.Exit(1)
+			return err
+		}
+		if err := app.UpdateTemplates(cwd, assets.Files); err != nil {
+			return fmt.Errorf("fel vid uppdatering av mallar: %w", err)
 		}
 		fmt.Println("✅ Alla standardmallar har uppdaterats och skrivits över framgångsrikt!")
+		return nil
 	},
 }
 
@@ -127,8 +121,10 @@ func main() {
 
 	// Init behövs inte längre via argument nu när TUI ritar upp miljön så bra,
 	// men vi behåller rootCmd för gränssnittet.
+	orgCmd.AddCommand(orgAddCmd)
 	rootCmd.AddCommand(buildCmd, sealCmd, initCmd, orgCmd, updateTemplatesCmd)
 	if err := rootCmd.Execute(); err != nil {
+		fmt.Fprintln(os.Stderr, "Fel:", err)
 		os.Exit(1)
 	}
 }

@@ -93,6 +93,15 @@ func createKeyActionResultForm(msg string) *huh.Form {
 	)
 }
 
+func createErrorResultForm(title string, msg string) *huh.Form {
+	return huh.NewForm(
+		huh.NewGroup(
+			huh.NewNote().Title("❌ "+title).Description(msg),
+			huh.NewConfirm().Key("ok").Affirmative("OK").Negative(""),
+		),
+	)
+}
+
 func createKeyListForm(allKeys []keys.KeyMeta) *huh.Form {
 	var options []huh.Option[string]
 	for _, k := range allKeys {

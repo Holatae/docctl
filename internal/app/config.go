@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -31,31 +32,42 @@ type Settings struct {
 	UseOpenTimeStamps bool `yaml:"use_open_time_stamps"`
 }
 
+// DefaultConfig returnerar standardkonfigurationen som används när
+// .tooling/config.yaml saknas.
+func DefaultConfig() Config {
+	return Config{
+		Foreningar: map[string]Association{},
+		Settings:   Settings{CreateZIP: true, UseOpenTimeStamps: false},
+	}
+}
+
+// LoadConfig läser .tooling/config.yaml under projRoot. Saknas filen returneras
+// DefaultConfig. Funktionen skriver aldrig till disk; konfigurationen skapas av
+// FirstTimeRun eller SaveConfig.
 func LoadConfig(projRoot string) (Config, error) {
 	configMutex.Lock()
 	defer configMutex.Unlock()
 
 	configPath := filepath.Join(projRoot, ".tooling", "config.yaml")
-	var cfg Config
 
 	data, err := os.ReadFile(configPath)
-	if err != nil {
-		cfg = Config{
-			Foreningar: map[string]Association{},
-			Settings:   Settings{CreateZIP: true, UseOpenTimeStamps: false},
-		}
-		if err := saveConfigLocked(projRoot, cfg); err != nil {
-			return cfg, err
-		}
-		return cfg, nil
+	if errors.Is(err, os.ErrNotExist) {
+		return DefaultConfig(), nil
 	}
+	if err != nil {
+		return Config{}, fmt.Errorf("kunde inte läsa konfigurationen %s: %w", configPath, err)
+	}
+
+	var cfg Config
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		return cfg, fmt.Errorf("ogiltig konfiguration: %w", err)
+	}
+	if cfg.Foreningar == nil {
+		cfg.Foreningar = map[string]Association{}
 	}
 
 	for key, org := range cfg.Foreningar {
 		org.Id = key
-
 		cfg.Foreningar[key] = org
 	}
 	return cfg, nil
@@ -72,7 +84,10 @@ func saveConfigLocked(projRoot string, cfg Config) error {
 	if err := os.MkdirAll(filepath.Dir(configPath), 0o755); err != nil {
 		return fmt.Errorf("could not make configpath: %w", err)
 	}
-	data, _ := yaml.Marshal(&cfg)
+	data, err := yaml.Marshal(&cfg)
+	if err != nil {
+		return fmt.Errorf("could not serialize config: %w", err)
+	}
 	if err := os.WriteFile(configPath, data, 0o644); err != nil {
 		return fmt.Errorf("could not write config: %w", err)
 	}

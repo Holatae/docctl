@@ -17,8 +17,11 @@ Ideell sektor blöder pengar på prenumerationstjänster för e-signering, och
 historiska beslut går förlorade i trasiga Word-dokument och raderade
 molnmappar. DocCtl löser detta genom att:
 
-* Tvinga fram en "Single Source of Truth" i rena textfiler (Markdown).
+* Tvinga fram en "Single Source of Truth" i rena textfiler (Markdown), med
+  FODT (LibreOffice) som alternativ för dokument som kräver fri layout.
 * Generera deterministiska PDF/A-2B för långtidsarkivering (via Typst).
+  FODT-dokument exporteras till PDF/A via LibreOffice, vilket inte är
+  bitvis deterministiskt.
 * Generera HTML och DOCX för tillgänglighet.
 * Ersätta dyra e-signaturer med en decentraliserad, matematisk beviskedja.
 
@@ -45,6 +48,7 @@ omöjlig:
 - `pandoc`
 
 ### Valfria
+- `libreoffice` — Krävs för att bygga dokument med FODT som källformat
 - `opentimestamps-client` (`ots`) — För blockkedjetidsstämpling
 
 ---
@@ -57,7 +61,9 @@ omöjlig:
 ./docctl init
 ```
 
-Skapar `.tooling/` med mallar, `.gitignore` och kör `git init`.
+Skapar `.tooling/` med mallar och `config.yaml`, kompletterar `.gitignore` och
+`.gitattributes` (befintliga rader behålls) och kör `git init` om mappen inte
+redan är ett git-repo.
 
 ### 2. Starta det interaktiva gränssnittet
 
@@ -111,8 +117,8 @@ settings:
 # Initiera nytt workspace i nuvarande mapp
 ./docctl init
 
-# Bygg dokument (konvertera Markdown till PDF/HTML/DOCX)
-./docctl build [org-id] [sökväg-till-källor]
+# Bygg dokument (Markdown → PDF/HTML/DOCX, FODT → PDF/HTML)
+./docctl build [sökväg-till-källor]
 # Flaggor:
 #   -f, --force   Tvinga ombyggnad även om arkivet är förseglat
 
@@ -134,7 +140,21 @@ settings:
 
 ## 📄 Dokumenttyper
 
-Alla dokument skrivs i **Markdown med YAML-frontmatter** och lagras under `källor/`.
+Dokument skrivs i **Markdown med YAML-frontmatter** eller som **FODT**
+(Flat OpenDocument, redigeras i LibreOffice) och lagras under `källor/`.
+Varje `källor/`-mapp får bara innehålla **en** källfil (`.md` eller `.fodt`).
+Bilagor läggs i `källor/bilagor/`.
+
+`arkiv/` töms och byggs om från grunden vid varje bygge, så lägg aldrig egna
+filer där. Ett förseglat arkiv kan bara byggas om med `--force`.
+
+| Källformat | Resultat i `arkiv/` |
+|---|---|
+| Markdown | `{namn}.pdf` (PDF/A-2B via Typst), `{namn}.html`, `{namn}.docx` |
+| FODT | `{namn}.pdf` (PDF/A-2 via LibreOffice), `{namn}.html`, `{namn}.fodt` |
+
+Nya FODT-dokument skapas från en tom mall eller från egna mallar i
+`.tooling/mallar/fodt/`. Befintliga källfiler skrivs aldrig över.
 
 ### Protokoll
 
@@ -245,6 +265,34 @@ Signeringsnycklar genereras och hanteras via TUI:
 
 ---
 
+## 🗄️ Förseglade arkiv i git
+
+Manifestet hashar varje fil i `arkiv/`, så **alla** filer där måste
+versionshanteras för att arkivet ska gå att verifiera efter en klon. Därför
+ignorerar `docctl init` inte längre `arkiv/*.pdf` eller `arkiv/*.docx`. Är
+filerna stora kan du använda Git LFS.
+
+`init` skapar också en `.gitattributes` med `**/arkiv/** -text`. Den hindrar
+git från att konvertera radslut (t.ex. med `core.autocrlf=true` på Windows),
+vilket annars skulle ändra `ATTESTATION.md` och göra signaturen ogiltig. Har du
+ett äldre arbetsutrymme, kör `docctl init` igen eller lägg till raden själv.
+
+### Verifiera ett arkiv manuellt
+
+```bash
+cd arkiv/
+gpg --import PUBLIC_KEY.asc
+gpg --verify ATTESTATION.md.sig ATTESTATION.md
+# Jämför sedan varje SHA-256 i ATTESTATION.md med:
+sha256sum protokoll.pdf
+# Om ATTESTATION.md.sig.ots finns:
+ots verify ATTESTATION.md.sig.ots
+```
+
+Ett inbyggt `docctl verify` är planerat (se issue #6).
+
+---
+
 ## 👩‍💻 För utvecklare
 
 ### Bygga
@@ -257,7 +305,12 @@ go build ./...
 
 ```bash
 go test ./...
+# Fullständig testmiljö med typst, pandoc och LibreOffice:
+docker build -t docctl-test . && docker run --rm docctl-test
 ```
+
+GitHub Actions (`.github/workflows/ci.yml`) kör `gofmt`, `go vet`, `go build`
+och testerna i Docker-imagen för varje PR mot `dev` och `main`.
 
 ### Paketöversikt
 
@@ -277,4 +330,9 @@ Typst-kod
     ↓ typst compile
 PDF/A-2B  →  arkiv/{namn}.pdf
     (+ pandoc separat för HTML och DOCX)
+
+FODT
+    ↓ libreoffice --headless
+PDF/A-2   →  arkiv/{namn}.pdf
+    (+ LibreOffice → temporär ODT → pandoc för HTML; källfilen kopieras till arkiv/)
 ```

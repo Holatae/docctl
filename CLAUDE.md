@@ -58,16 +58,16 @@ go test ./...
 go build ./...          # Kompilera
 go test ./...           # Kör alla tester
 go run main.go          # Kör utan att bygga binär
-docker build -t docctl-test . && docker run --rm docctl-test   # Tester i Fedora-container med typst/pandoc
+docker build -t docctl-test . && docker run --rm docctl-test   # Tester i Fedora-container med typst/pandoc/libreoffice
 ```
 
-Externa beroenden som krävs för full funktionalitet: `typst`, `pandoc`, `git`. Valfria: `libreoffice` (FODT-källor; tester hoppas över om det saknas) och `ots` (OpenTimestamps). Signering sker i Go via ProtonMail/go-crypto och kräver alltså inte `gpg`.
+Externa beroenden som krävs för full funktionalitet: `typst`, `pandoc`, `git`. Valfria: `libreoffice` (FODT-källor; tester hoppas över om det saknas, men Docker-imagen har det) och `ots` (OpenTimestamps). Signering sker i Go via ProtonMail/go-crypto och kräver alltså inte `gpg`.
 
 ## Paketarkitektur
 
 | Paket | Ansvar |
 |---|---|
-| `main.go` | Cobra-kommandon (`init`, `build`, `seal`, `org add`, `update-templates`), startar TUI utan argument |
+| `main.go` | Cobra-kommandon (`init`, `build <källor>`, `seal <källor>`, `org add`, `update-templates`), startar TUI utan argument. Kommandona använder `RunE` och fel skrivs till stderr |
 | `internal/app` | Kärnlogik: build-pipeline, försegling, konfiguration, nyckelkontrakt, hjälpfunktioner |
 | `internal/tui` | Terminal UI — Bubble Tea state machine + Huh-formulär |
 | `internal/keys` | EdDSA-nyckelgenerering, listning och upplåsning (ProtonMail/go-crypto) |
@@ -88,7 +88,7 @@ Fel i TUI-flödet sätts i `mainModel.errMsg` och returnerar `tea.Quit`. `StartT
 
 ## Dokumentpipeline
 
-Implementeras i `internal/app/build.go` (`DoBuild`). Källan är antingen Markdown eller FODT.
+Implementeras i `internal/app/build.go` (`DoBuild`). Källan är antingen Markdown eller FODT, och det får bara finnas **en** `.md`- eller `.fodt`-fil i `källor/` (`findSourceFile` returnerar fel annars). `arkiv/` töms före varje bygge så att inaktuella filer aldrig förseglas; ett förseglat arkiv byggs bara om med `--force`.
 
 **Markdown:**
 ```
@@ -101,7 +101,17 @@ pandoc     →  arkiv/{namn}.html
 pandoc     →  arkiv/{namn}.docx
 ```
 
-**FODT (Flat OpenDocument):** `libreoffice --headless` exporterar till PDF och ODT, och källfilen kopieras till `arkiv/`. Nya FODT-dokument skapas från `blank.fodt` eller från användarmallar i `.tooling/mallar/fodt/` (`CreateFODTDocument`, `ListFODTTemplates` i `helpers.go`).
+**FODT (Flat OpenDocument):**
+```
+FODT
+    ↓  libreoffice --headless --convert-to pdf (PDF/A-2)
+PDF        →  arkiv/{namn}.pdf   (inte bitvis deterministisk, till skillnad från Typst)
+    ↓  libreoffice --convert-to odt (temporärt mellansteg, städas bort)
+    ↓  pandoc
+HTML       →  arkiv/{namn}.html
+källa      →  arkiv/{namn}.fodt  (kopia av källfilen)
+```
+Ingen DOCX skapas för FODT. Nya FODT-dokument skapas från `blank.fodt` eller från användarmallar i `.tooling/mallar/fodt/` (`CreateFODTDocument`, `ListFODTTemplates` i `helpers.go`). Alla funktioner som skapar källfiler (`CreateProtokoll`, `CreateGuidanceDocuments`, `CreateOtherGoverningDocuments`, `CreateFODTDocument`) skriver aldrig över en befintlig fil utan returnerar `ErrDocumentExists`.
 
 **Citeringar:** `.bib`-filer i `källor/` detekteras automatiskt, med fallback till `.tooling/references.bib`. En `.csl`-fil i `källor/` används annars `.tooling/mallar/*.csl` (`findBibArgs`/`findCSLArgs`).
 
@@ -110,11 +120,14 @@ Bilagor i `källor/bilagor/` kopieras till `arkiv/bilagor/` före kompileringen,
 ## Förseglingskedja
 
 Implementeras i `internal/app/seal.go` (`DoSeal`):
-1. SHA-256-hashning av alla filer i `arkiv/`
-2. Skriver `ATTESTATION.md` (manifest)
-3. OpenPGP-signerar manifestet (via go-crypto) → `ATTESTATION.md.sig` + `PUBLIC_KEY.asc`
-4. Valfritt: `ots stamp ATTESTATION.md.sig` → `ATTESTATION.md.sig.ots`
-5. Valfritt: ZIP-arkiv (`{namn}_Arkivpaket.zip`) om `settings.create_zip: true`
+1. Tar bort en eventuell gammal `ATTESTATION.md.sig.ots` och exporterar `PUBLIC_KEY.asc`
+2. SHA-256-hashning av alla filer i `arkiv/` (`collectArchiveFiles`). Bara förseglingsfilerna i arkivroten utesluts. Oläsbara filer/mappar och symlänkar avbryter förseglingen, så att inget utelämnas tyst
+3. Skriver `ATTESTATION.md` (manifest, sökvägar med `/`)
+4. OpenPGP-signerar manifestet (via go-crypto) → `ATTESTATION.md.sig`
+5. Valfritt: `ots stamp ATTESTATION.md.sig` → `ATTESTATION.md.sig.ots`
+6. Valfritt: ZIP-arkiv (`{namn}_Arkivpaket.zip`) om `settings.create_zip: true`. Skapas efter OTS så att `.ots` kommer med
+
+Konfigurationen läses en gång. Utanför ett arbetsutrymme (ingen `.tooling` uppåt) används `DefaultConfig()` i minnet. `LoadConfig` skriver aldrig till disk; `config.yaml` skapas av `FirstTimeRun`/`SaveConfig`.
 
 Nyckelkontrakt (PDF som binder en nyckel till en person/förening) genereras i `internal/app/keycontract.go` (`GenerateKeyContract`) från `modul_nyckelkontrakt.typ`.
 
@@ -123,6 +136,7 @@ Nyckelkontrakt (PDF som binder en nyckel till en person/förening) genereras i `
 | Fil/mapp | Syfte |
 |---|---|
 | `.tooling/config.yaml` | Föreningar och inställningar, skapas vid `init` |
+| `.gitignore`, `.gitattributes` | Skapas/kompletteras vid `init` (befintliga rader behålls). `.gitattributes` sätter `**/arkiv/** -text` så att git inte ändrar radslut i förseglade filer |
 | `.tooling/mallar/` | Typst-mallar, kopieras från inbäddad `embed.FS` vid `init` |
 | `.tooling/mallar/fodt/` | Användarens egna FODT-mallar |
 | `.tooling/references.bib` | Global bibliografi (valfri) |
