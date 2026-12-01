@@ -336,3 +336,89 @@ func TestSealSignatureVerifies(t *testing.T) {
 		}
 	}
 }
+
+func TestSealRejectsEmptyArchive(t *testing.T) {
+	entity := loadTestEntity(t)
+	kallorDir, arkivDir := makeArchive(t, t.TempDir(), map[string]string{".DS_Store": "skräp"})
+
+	if err := DoSeal(kallorDir, entity, false); err == nil {
+		t.Fatal("DoSeal förseglade ett arkiv utan innehållsfiler")
+	}
+	for _, name := range []string{"ATTESTATION.md", "ATTESTATION.md.sig", "PUBLIC_KEY.asc"} {
+		if _, err := os.Stat(filepath.Join(arkivDir, name)); !os.IsNotExist(err) {
+			t.Errorf("%s skapades trots att arkivet var tomt", name)
+		}
+	}
+}
+
+// TestSealFailureKeepsPreviousSeal simulerar ett signeringsfel vid
+// omförsegling och kontrollerar att den tidigare förseglingen finns kvar
+// oförändrad och att inga temporära filer lämnas kvar.
+func TestSealFailureKeepsPreviousSeal(t *testing.T) {
+	entity := loadTestEntity(t)
+	kallorDir, arkivDir := makeArchive(t, t.TempDir(), map[string]string{"a.pdf": "a"})
+	if err := DoSeal(kallorDir, entity, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(arkivDir, otsName), []byte("tidsstämpel"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	sealFiles := []string{manifestName, sigName, otsName, pubKeyName}
+	before := map[string][]byte{}
+	for _, name := range sealFiles {
+		data, err := os.ReadFile(filepath.Join(arkivDir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[name] = data
+	}
+
+	// Ny fil gör att ett nytt manifest skulle skilja sig från det gamla.
+	if err := os.WriteFile(filepath.Join(arkivDir, "b.pdf"), []byte("b"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// En krypterad privatnyckel gör att signeringen misslyckas.
+	locked := loadTestEntity(t)
+	if err := locked.EncryptPrivateKeys([]byte("pin"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := DoSeal(kallorDir, locked, true); err == nil {
+		t.Fatal("DoSeal lyckades trots att signeringen borde misslyckas")
+	}
+
+	for _, name := range sealFiles {
+		data, err := os.ReadFile(filepath.Join(arkivDir, name))
+		if err != nil {
+			t.Fatalf("%s försvann efter misslyckad omförsegling: %v", name, err)
+		}
+		if string(data) != string(before[name]) {
+			t.Errorf("%s ändrades trots att omförseglingen misslyckades", name)
+		}
+	}
+
+	entries, err := os.ReadDir(arkivDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), sealTempPrefix) {
+			t.Errorf("temporär fil lämnades kvar: %s", e.Name())
+		}
+	}
+}
+
+func TestSealIgnoresLeftoverTempFiles(t *testing.T) {
+	entity := loadTestEntity(t)
+	kallorDir, arkivDir := makeArchive(t, t.TempDir(), map[string]string{
+		"a.pdf":                 "a",
+		sealTempPrefix + "1234": "rester från avbruten försegling",
+	})
+	if err := DoSeal(kallorDir, entity, false); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(readManifest(t, arkivDir), sealTempPrefix) {
+		t.Error("Manifestet innehåller en temporär förseglingsfil")
+	}
+}
