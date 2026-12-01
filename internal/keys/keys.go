@@ -211,7 +211,15 @@ func readKeyMeta(path string) (KeyMeta, error) {
 	return meta, nil
 }
 
+// LoadAndUnlock läser en privat nyckel från filePath, låser upp den med pin
+// och kontrollerar att den går att signera med just nu. Nyckeln avvisas om
+// filen saknar privat nyckel, om nyckeln har gått ut eller är återkallad,
+// eller om den saknar en användbar signeringsnyckel.
 func LoadAndUnlock(filePath string, pin []byte) (*openpgp.Entity, error) {
+	return loadAndUnlockAt(filePath, pin, time.Now())
+}
+
+func loadAndUnlockAt(filePath string, pin []byte, now time.Time) (*openpgp.Entity, error) {
 	f, err := os.Open(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("kunde inte öppna nyckelfil: %w", err)
@@ -220,21 +228,73 @@ func LoadAndUnlock(filePath string, pin []byte) (*openpgp.Entity, error) {
 
 	entities, err := openpgp.ReadArmoredKeyRing(f)
 	if err != nil || len(entities) == 0 {
-		return nil, fmt.Errorf("kunde inte läsa nyckel")
+		return nil, fmt.Errorf("filen %s innehåller ingen giltig OpenPGP-nyckel", filePath)
+	}
+	if len(entities) > 1 {
+		return nil, fmt.Errorf("filen %s innehåller %d nycklar, förväntade en", filePath, len(entities))
 	}
 
 	e := entities[0]
 
-	if e.PrivateKey != nil && e.PrivateKey.Encrypted {
+	if e.PrivateKey == nil {
+		return nil, fmt.Errorf("filen %s innehåller ingen privat nyckel (är det en publik nyckel?)", filePath)
+	}
+
+	if err := checkUsable(e, now); err != nil {
+		return nil, err
+	}
+
+	if e.PrivateKey.Encrypted {
 		if err := e.PrivateKey.Decrypt(pin); err != nil {
 			return nil, fmt.Errorf("fel PIN-kod")
 		}
 	}
 	for _, sub := range e.Subkeys {
-		if sub.PrivateKey != nil && sub.PrivateKey.Encrypted {
-			_ = sub.PrivateKey.Decrypt(pin)
+		if sub.PrivateKey != nil && sub.PrivateKey.Encrypted && !sub.PrivateKey.Dummy() {
+			if err := sub.PrivateKey.Decrypt(pin); err != nil {
+				return nil, fmt.Errorf("kunde inte låsa upp undernyckel %X: %w", sub.PublicKey.KeyId, err)
+			}
 		}
 	}
 
+	signingKey, ok := e.SigningKey(now)
+	if !ok {
+		return nil, fmt.Errorf("nyckeln saknar en giltig signeringsnyckel")
+	}
+	if signingKey.PrivateKey == nil || signingKey.PrivateKey.Dummy() || signingKey.PrivateKey.Encrypted {
+		return nil, fmt.Errorf("filen saknar den privata delen av signeringsnyckeln")
+	}
+
 	return e, nil
+}
+
+// checkUsable ger ett begripligt fel om nyckeln är återkallad, har gått ut
+// eller saknar en signeringsnyckel vid tidpunkten now.
+func checkUsable(e *openpgp.Entity, now time.Time) error {
+	if e.Revoked(now) {
+		return fmt.Errorf("nyckeln är återkallad och kan inte användas för att signera")
+	}
+
+	selfSig, identity := e.PrimarySelfSignature()
+	if selfSig == nil {
+		return fmt.Errorf("nyckeln saknar en giltig självsignatur")
+	}
+	if identity != nil && identity.Revoked(now) {
+		return fmt.Errorf("nyckelns identitet är återkallad och kan inte användas för att signera")
+	}
+	if e.PrimaryKey.CreationTime.After(now) {
+		return fmt.Errorf("nyckeln är skapad i framtiden (%s), kontrollera datorns klocka",
+			e.PrimaryKey.CreationTime.Format("2006-01-02 15:04"))
+	}
+	if e.PrimaryKey.KeyExpired(selfSig, now) {
+		expiry := e.PrimaryKey.CreationTime.Add(time.Duration(*selfSig.KeyLifetimeSecs) * time.Second)
+		return fmt.Errorf("nyckeln gick ut %s och kan inte användas för att signera", expiry.Format("2006-01-02"))
+	}
+	if selfSig.SigExpired(now) {
+		return fmt.Errorf("nyckelns självsignatur har gått ut och nyckeln kan inte användas för att signera")
+	}
+	if _, ok := e.SigningKey(now); !ok {
+		return fmt.Errorf("nyckeln saknar en giltig signeringsnyckel")
+	}
+	return nil
 }
