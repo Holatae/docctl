@@ -4,24 +4,74 @@
 
 Go-baserat CLI/TUI-verktyg för att hantera föreningsdokument enligt "Document as Code"-principen. Målgrupp: svenska ideella föreningar. Språk i UI och felmeddelanden: svenska.
 
+## Arbetsregler (måste följas)
+
+### Git-flöde
+
+- **`dev` är integrationsbranchen och ska alltid vara den nyaste.** Allt nytt arbete utgår från `origin/dev` och mergas tillbaka till `dev` via PR.
+- `main` uppdateras bara från `dev` vid release. `fix/clean-up` och andra gamla brancher är historiska, så bygg inte vidare på dem.
+- **Committa aldrig direkt på `dev` eller `main`.** Skapa alltid en ny branch innan du ändrar något:
+  ```bash
+  git fetch origin
+  git checkout -b <typ>/<issue-nr>-<kort-beskrivning> origin/dev
+  ```
+  Prefix: `feature/` (ny funktion), `fix/` (buggfix), `docs/` (dokumentation), `refactor/`, `test/`, `chore/`.
+  Exempel: `feature/42-odt-export`, `fix/57-seal-crash-utan-nyckel`.
+- En branch = ett ärende. Blanda inte orelaterade ändringar.
+- Skriv om aldrig historik på delade brancher (ingen `push --force` mot `dev`/`main`).
+
+### GitHub Issues
+
+- **Varje ändring ska kopplas till ett GitHub-issue.** Finns det inget issue skapar du ett först:
+  ```bash
+  gh issue list                       # kolla om det redan finns
+  gh issue create --title "..." --body "..." --label bug|enhancement|documentation
+  ```
+- Upptäcker du buggar eller förbättringar som ligger utanför uppgiften? Skapa ett nytt issue för dem i stället för att fixa dem i samma branch.
+- Referera issuet i commits (`Fix seal crash when key is missing (#57)`) och i PR-beskrivningen (`Closes #57`).
+
+### Pull requests
+
+- PR:er riktas mot **`dev`**:
+  ```bash
+  gh pr create --base dev --title "..." --body "Closes #<nr> ..."
+  ```
+- Merga inte PR:er och pusha inte till `dev`/`main` utan att användaren uttryckligen har bett om det.
+
+### Innan commit
+
+Alla dessa ska gå igenom:
+
+```bash
+gofmt -l .        # ska inte lista några filer
+go vet ./...
+go build ./...
+go test ./...
+```
+
+- Commit-meddelanden skrivs på engelska i imperativ form ("Add …", "Fix …"), en rad med max ~72 tecken plus en valfri brödtext.
+- Ny logik i `internal/app` och `internal/keys` ska ha tester.
+
 ## Build & test
 
 ```bash
 go build ./...          # Kompilera
 go test ./...           # Kör alla tester
 go run main.go          # Kör utan att bygga binär
+docker build -t docctl-test . && docker run --rm docctl-test   # Tester i Fedora-container med typst/pandoc
 ```
 
-Externalaberoenden som måste finnas på systemet för full funktionalitet: `typst`, `pandoc`, `git`, `gpg`. OpenTimestamps (`ots`) är valfritt.
+Externa beroenden som krävs för full funktionalitet: `typst`, `pandoc`, `git`. Valfria: `libreoffice` (FODT-källor; tester hoppas över om det saknas) och `ots` (OpenTimestamps). Signering sker i Go via ProtonMail/go-crypto och kräver alltså inte `gpg`.
 
 ## Paketarkitektur
 
 | Paket | Ansvar |
 |---|---|
-| `internal/app` | Kärnlogik: build-pipeline, försegling, konfiguration, hjälpfunktioner |
+| `main.go` | Cobra-kommandon (`init`, `build`, `seal`, `org add`, `update-templates`), startar TUI utan argument |
+| `internal/app` | Kärnlogik: build-pipeline, försegling, konfiguration, nyckelkontrakt, hjälpfunktioner |
 | `internal/tui` | Terminal UI — Bubble Tea state machine + Huh-formulär |
 | `internal/keys` | EdDSA-nyckelgenerering, listning och upplåsning (ProtonMail/go-crypto) |
-| `internal/assets` | Inbäddade Typst-mallar via `embed.FS` |
+| `internal/assets` | Inbäddade Typst-mallar och `blank.fodt` via `embed.FS` |
 
 ## Viktiga datastrukturer
 
@@ -34,30 +84,39 @@ Externalaberoenden som måste finnas på systemet för full funktionalitet: `typ
 
 `mainModel.Update()` i `tui.go` delegerar till en `updateXxx`-funktion per state. Alla states listas som `appState`-konstanter (iota) längst upp i `tui.go`. Formulär skapas i `forms.go` och återanvänds via `mainModel.activeForm`.
 
-Fel i TUI-flödet sätts i `mainModel.errMsg` och returnerar `tea.Quit`. `StartTUI()` kontrollerar `errMsg` på den returnerade modellen och returnerar det som ett Go-fel.
+Fel i TUI-flödet sätts i `mainModel.errMsg` och returnerar `tea.Quit`. `StartTUI()` kontrollerar `errMsg` på den returnerade modellen och returnerar det som ett Go-fel. Byggfel får inte sväljas tyst, utan ska visas för användaren.
 
 ## Dokumentpipeline
 
+Implementeras i `internal/app/build.go` (`DoBuild`). Källan är antingen Markdown eller FODT.
+
+**Markdown:**
 ```
 Markdown (YAML-frontmatter)
-    ↓  pandoc --template pandoc_klister.typ
-Typst-kod
+    ↓  pandoc --template pandoc_klister.typ --citeproc
+Typst-kod (*_temp.typ, städas bort efteråt)
     ↓  typst compile
 PDF/A-2B   →  arkiv/{namn}.pdf
 pandoc     →  arkiv/{namn}.html
 pandoc     →  arkiv/{namn}.docx
 ```
 
-Implementeras i `internal/app/build.go` (`DoBuild`). Tillfälliga Typst-filer namnges `*_temp.typ` och städas bort efter bygget.
+**FODT (Flat OpenDocument):** `libreoffice --headless` exporterar till PDF och ODT, och källfilen kopieras till `arkiv/`. Nya FODT-dokument skapas från `blank.fodt` eller från användarmallar i `.tooling/mallar/fodt/` (`CreateFODTDocument`, `ListFODTTemplates` i `helpers.go`).
+
+**Citeringar:** `.bib`-filer i `källor/` detekteras automatiskt, med fallback till `.tooling/references.bib`. En `.csl`-fil i `källor/` används annars `.tooling/mallar/*.csl` (`findBibArgs`/`findCSLArgs`).
+
+Bilagor i `källor/bilagor/` kopieras till `arkiv/bilagor/` före kompileringen, så att typst/pandoc hittar dem via relativa sökvägar. Systemfiler (`.DS_Store`, `Thumbs.db`, `desktop.ini`) exkluderas från seal och ZIP.
 
 ## Förseglingskedja
 
 Implementeras i `internal/app/seal.go` (`DoSeal`):
 1. SHA-256-hashning av alla filer i `arkiv/`
 2. Skriver `ATTESTATION.md` (manifest)
-3. OpenPGP-signerar manifestet (via go-crypto, inget gpg-beroende) → `ATTESTATION.md.sig` + `PUBLIC_KEY.asc`
+3. OpenPGP-signerar manifestet (via go-crypto) → `ATTESTATION.md.sig` + `PUBLIC_KEY.asc`
 4. Valfritt: `ots stamp ATTESTATION.md.sig` → `ATTESTATION.md.sig.ots`
 5. Valfritt: ZIP-arkiv (`{namn}_Arkivpaket.zip`) om `settings.create_zip: true`
+
+Nyckelkontrakt (PDF som binder en nyckel till en person/förening) genereras i `internal/app/keycontract.go` (`GenerateKeyContract`) från `modul_nyckelkontrakt.typ`.
 
 ## Filplatser
 
@@ -65,20 +124,30 @@ Implementeras i `internal/app/seal.go` (`DoSeal`):
 |---|---|
 | `.tooling/config.yaml` | Föreningar och inställningar, skapas vid `init` |
 | `.tooling/mallar/` | Typst-mallar, kopieras från inbäddad `embed.FS` vid `init` |
+| `.tooling/mallar/fodt/` | Användarens egna FODT-mallar |
+| `.tooling/references.bib` | Global bibliografi (valfri) |
 | `.keys/{OrgID}_{FP}.asc` | Krypterade privata nycklar, aldrig i git |
 | `{OrgID}/mallar/{OrgID}.typ` | Organisationsspecifik Typst-mall, skapas vid `org add` |
-| `**/källor/` | Källfiler (Markdown + bilagor) |
+| `**/källor/` | Källfiler (Markdown/FODT, bilagor, .bib/.csl) |
 | `**/arkiv/` | Byggda och förseglade filer |
 
 ## Inbäddade mallar
 
-Lagras i `internal/assets/embeds/` och bäddas in i binären via `//go:embed`. Kopieras till `.tooling/mallar/` vid `init` och kan återställas med `docctl update-templates`.
+Lagras i `internal/assets/embeds/` och bäddas in i binären via `//go:embed`. Kopieras till `.tooling/mallar/` vid `init` och kan återställas med `docctl update-templates`. Ändras en mall här måste användare köra `update-templates` för att få ändringen.
 
 | Mall | Funktion |
 |---|---|
 | `pandoc_klister.typ` | Brygga Pandoc→Typst, mappar YAML-frontmatter till Typst-variabler |
-| `router.typ` | Väljer layout-modul baserat på `typ`-fältet |
+| `router.typ` | Väljer layout-modul utifrån `typ`: `protokoll`, `styrdokument`, annars generisk |
 | `karna.typ` | Bassidemall (A4, marginaler, sidfot med org-info, typsnitt) |
 | `modul_protokoll.typ` | Layout för protokoll (§-numrering, underskriftssida) |
 | `modul_styrdokument.typ` | Layout för styrdokument (versionstabell, 1.1-numrering) |
+| `modul_generisk.typ` | Ren layout utan formkrav (avtal, motioner m.m.) |
+| `modul_nyckelkontrakt.typ` | Layout för nyckelkontrakt |
 | `org_mall_template.typ` | Mall för org-specifik fil, placeholders: `{{ORG_NAMN}}`, `{{ORG_NUMMER}}` |
+| `blank.fodt` | Tom FODT-källfil |
+
+## Säkerhet
+
+- Privata nycklar (`.keys/`), PIN-koder och genererade testarbetsytor får aldrig committas.
+- Ändringar i `seal.go`, `keys.go` eller `keycontract.go` påverkar arkivens juridiska beviskraft. Var försiktig, lägg till tester och nämn det i PR:en.
