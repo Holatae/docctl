@@ -165,3 +165,52 @@ fpr:::::::::2222222222222222222222222222222222222222:
 		t.Errorf("parsePrimaryFingerprints = %v", got)
 	}
 }
+
+// TestMultiSignerInteropWithExternalTools verifierar ett arkiv med flera
+// signerare med gpg och sha256sum, så som docs/manifest-format.md beskriver.
+func TestMultiSignerInteropWithExternalTools(t *testing.T) {
+	for _, tool := range []string{"sha256sum", "awk", "sh"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s saknas på PATH", tool)
+		}
+	}
+	g := newGPGEnv(t)
+	people := board(t)
+	dir := preparedDir(t, people)
+	signAll(t, dir, people)
+
+	for _, p := range people {
+		if out, err := g.run(t, dir, "", "--import", filepath.FromSlash(KeyPath(p.fp()))); err != nil {
+			t.Fatalf("gpg --import misslyckades: %v\n%s", err, out)
+		}
+	}
+	for _, p := range people {
+		out, err := g.run(t, dir, "", "--verify", filepath.FromSlash(SignaturePath(p.fp())), ManifestName)
+		if err != nil || !strings.Contains(out, "Good signature") {
+			t.Fatalf("gpg --verify godkände inte %s: %v\n%s", p.name(), err, out)
+		}
+	}
+
+	cmd := exec.Command("sh", "-c", extractSums+" | sha256sum --strict -c -")
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("sha256sum -c misslyckades: %v\n%s", err, out)
+	}
+	if n, want := strings.Count(string(out), ": OK"), len(meetingFiles())+len(people); n != want {
+		t.Fatalf("sha256sum kontrollerade %d filer, förväntade %d:\n%s", n, want, out)
+	}
+
+	// En signatur från en person ska inte godkännas för en annan.
+	sig := filepath.Join(dir, filepath.FromSlash(SignaturePath(people[0].fp())))
+	data, err := os.ReadFile(filepath.Join(dir, ManifestName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ManifestName), append(data, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.run(t, dir, "", "--verify", sig, ManifestName); err == nil {
+		t.Error("gpg --verify godkände ett ändrat manifest")
+	}
+}

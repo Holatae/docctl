@@ -72,7 +72,7 @@ Externa beroenden som krävs för full funktionalitet: `typst`, `pandoc`, `git`.
 | `internal/tui` | Terminal UI — Bubble Tea state machine + Huh-formulär |
 | `internal/keys` | EdDSA-nyckelgenerering, listning och upplåsning (ProtonMail/go-crypto) |
 | `internal/assets` | Inbäddade Typst-mallar och `blank.fodt` via `embed.FS` |
-| `pkg/seal` | Publikt, fristående förseglings-API (`Seal`, `Verify`, `ParseManifest`, `Signer`, `NewEntitySigner`, `NewGPGSigner`). Skriver aldrig till stdout |
+| `pkg/seal` | Publikt, fristående förseglings-API (`Seal`, `Verify`, `ParseManifest`, `Signer`, `NewEntitySigner`, `NewGPGSigner`). Flera signerare: `Prepare`, `Sign`, `ReadStatus`, `Package` i `multi.go`. Skriver aldrig till stdout |
 
 ## Viktiga datastrukturer
 
@@ -128,6 +128,8 @@ Själva förseglingen implementeras i `pkg/seal` (`Seal`). `internal/app/seal.go
 4. Ersätter `PUBLIC_KEY.asc`, `ATTESTATION.md` och `.sig` atomiskt (temporära filer + rename, signaturen sist) och tar bort en gammal `ATTESTATION.md.sig.ots`
 5. Valfritt: `ots stamp ATTESTATION.md.sig` → `ATTESTATION.md.sig.ots`
 6. Valfritt: ZIP-arkiv (`{namn}_Arkivpaket.zip`) om `settings.create_zip: true` eller `--zip`. Skapas efter OTS så att `.ots` kommer med. Misslyckas ZIP returneras ett fel (förseglingen är då redan klar)
+
+**Flera signerare (formatversion 2, `pkg/seal/multi.go`):** `Prepare` skriver manifestet med ett ` ```docctl-signers `-block (`<FP>  <roll>  <namn>`) och `prepared-at`, och lägger signerarnas publika nycklar i `keys/<FP>.asc` (ingår i hasharna). Varje person kör sedan `Sign`, som först kontrollerar att arkivets filer stämmer med manifestet och sedan skriver `signatures/<FP>.sig` (och eventuellt `.sig.ots`). `signatures/` står utanför manifestet. `Verify` godkänner arkivet bara när alla i listan har giltiga signaturer, och ZIP skapas när den sista har signerat. `Seal` (version 1) vägrar skriva över ett förberett arkiv utan `Force`.
 
 Konfigurationen läses en gång. Utanför ett arbetsutrymme (ingen `.tooling` uppåt) används `DefaultConfig()` i minnet. `LoadConfig` skriver aldrig till disk; `config.yaml` skapas av `FirstTimeRun`/`SaveConfig`.
 
