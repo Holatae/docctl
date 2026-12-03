@@ -67,10 +67,10 @@ Externa beroenden som krävs för full funktionalitet: `typst`, `pandoc`, `git`.
 
 | Paket | Ansvar |
 |---|---|
-| `main.go` | Cobra-kommandon (`init`, `build <källor>`, `seal <källor>` / `seal --dir <mapp>`, `verify <arkiv|zip>`, `org add`, `update-templates`), startar TUI utan argument. Kommandona använder `RunE` och fel skrivs till stderr |
+| `main.go` | Cobra-kommandon (`init`, `build <källor>`, `seal <källor>` / `seal --dir <mapp>`, `verify <arkiv|zip>`, `key import|list|export`, `org add`, `update-templates`), startar TUI utan argument. Kommandona använder `RunE` och fel skrivs till stderr |
 | `internal/app` | Kärnlogik: build-pipeline, försegling, konfiguration, nyckelkontrakt, hjälpfunktioner |
 | `internal/tui` | Terminal UI — Bubble Tea state machine + Huh-formulär |
-| `internal/keys` | EdDSA-nyckelgenerering, listning och upplåsning (ProtonMail/go-crypto) |
+| `internal/keys` | EdDSA-nyckelgenerering, listning och upplåsning (ProtonMail/go-crypto). `public.go`: lokal katalog för andras publika nycklar (`ImportPublicKey`, `ListSignerKeys`, `FindSignerKey`) |
 | `internal/assets` | Inbäddade Typst-mallar och `blank.fodt` via `embed.FS` |
 | `pkg/seal` | Publikt, fristående förseglings-API (`Seal`, `Verify`, `ParseManifest`, `Signer`, `NewEntitySigner`, `NewGPGSigner`). Skriver aldrig till stdout |
 
@@ -154,6 +154,7 @@ Nyckelkontrakt (PDF som binder en nyckel till en person/förening) genereras i `
 | `.tooling/mallar/fodt/` | Användarens egna FODT-mallar |
 | `.tooling/references.bib` | Global bibliografi (valfri) |
 | `.keys/{OrgID}_{FP}.asc` | Krypterade privata nycklar, aldrig i git |
+| `.keys/publika/{OrgID}_{FULLT_FP}.asc` | Andras importerade publika nycklar (för signering med flera personer), aldrig i git. Privata nycklar avvisas vid import |
 | `{OrgID}/mallar/{OrgID}.typ` | Organisationsspecifik Typst-mall, skapas vid `org add` |
 | `**/källor/` | Källfiler (Markdown/FODT, bilagor, .bib/.csl) |
 | `**/arkiv/` | Byggda och förseglade filer |
