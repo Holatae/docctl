@@ -251,6 +251,9 @@ func armorPublic(e *openpgp.Entity) ([]byte, error) {
 	if err := w.Close(); err != nil {
 		return nil, fmt.Errorf("kunde inte avsluta publik nyckel: %w", err)
 	}
+	// armor avslutar inte med radbrytning. Med en blir filen en vanlig
+	// textfil och kan slås ihop med andra nycklar med cat.
+	b.WriteByte('\n')
 	return b.Bytes(), nil
 }
 

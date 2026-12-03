@@ -225,6 +225,9 @@ func TestFindSignerKey(t *testing.T) {
 
 func TestPublicKeyArmored_StripsPrivateKey(t *testing.T) {
 	pub := publicKeyOf(t, generateTestKey(t, []byte("123456"), nil))
+	if !bytes.HasSuffix(pub, []byte("-----\n")) {
+		t.Error("exporten slutar inte med en radbrytning")
+	}
 	if !bytes.Contains(pub, []byte("BEGIN PGP PUBLIC KEY BLOCK")) {
 		t.Fatalf("fel armor-typ:\n%s", pub)
 	}
