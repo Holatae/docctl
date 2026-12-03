@@ -84,13 +84,14 @@ func TestGenerateKeyContractWithSpecialCharacters(t *testing.T) {
 
 	expires := time.Date(2030, 1, 2, 0, 0, 0, 0, time.UTC)
 	meta := keys.KeyMeta{
-		OrgID:     "Ljus",
-		ShortFP:   "ABCD1234",
-		Name:      trickyName,
-		Label:     `Ordförande [2025] #read("../.tooling/config.yaml")`,
-		Email:     `test+"x"@example.com`,
-		Created:   time.Date(2025, 5, 5, 0, 0, 0, 0, time.UTC),
-		ExpiresAt: &expires,
+		OrgID:       "Ljus",
+		Fingerprint: "B45B67818018218AC5A689EAA15BE32DABCD1234",
+		ShortFP:     "ABCD1234",
+		Name:        trickyName,
+		Label:       `Ordförande [2025] #read("../.tooling/config.yaml")`,
+		Email:       `test+"x"@example.com`,
+		Created:     time.Date(2025, 5, 5, 0, 0, 0, 0, time.UTC),
+		ExpiresAt:   &expires,
 	}
 
 	out, err := GenerateKeyContract(cwd, meta, trickyOrgName, `802000-1234 "\`, "https://example.com/nycklar")
@@ -116,4 +117,21 @@ func TestGenerateKeyContractWithSpecialCharacters(t *testing.T) {
 			t.Errorf("tillfällig kontraktsfil lämnades kvar: %s", e.Name())
 		}
 	}
+}
+
+func TestKeyContractUsesFullFingerprint(t *testing.T) {
+	meta := keys.KeyMeta{
+		Fingerprint: "B45B67818018218AC5A689EAA15BE32DEB2C51A0",
+		ShortFP:     "EB2C51A0",
+	}
+	for _, in := range keyContractInputs(meta, "F", "1", "") {
+		if in.key == "fingeravtryck" {
+			want := "B45B 6781 8018 218A C5A6 89EA A15B E32D EB2C 51A0"
+			if in.value != want {
+				t.Fatalf("fingeravtryck = %q, vill ha %q", in.value, want)
+			}
+			return
+		}
+	}
+	t.Fatal("kontraktet saknar fältet fingeravtryck")
 }
