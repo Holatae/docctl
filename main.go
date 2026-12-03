@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"github.com/Holatae/docctl/internal/app"
 	"github.com/Holatae/docctl/internal/assets"
@@ -145,6 +146,84 @@ docctl verify 2025-05-05_Arkivpaket.zip --keyring foreningens-nycklar.asc`,
 	},
 }
 
+var keyCmd = &cobra.Command{
+	Use:   "key",
+	Short: "Hanterar nycklar för signering",
+	Long: `Hanterar den lokala nyckelkatalogen.
+
+För att flera personer ska kunna signera samma dokument behöver den som
+förbereder signeringen de andras publika nycklar. Varje person exporterar sin
+publika nyckel med 'docctl key export' och skickar den. Mottagaren importerar
+den med 'docctl key import'. Nycklarna sparas i .keys/publika/ och kommer
+aldrig med i git.`,
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return cmd.Help()
+	},
+}
+
+var keyImportCmd = &cobra.Command{
+	Use:     "import <nyckelfil>",
+	Short:   "Importerar en annan persons publika nyckel",
+	Example: `docctl key import bertil.asc --org MIFF`,
+	Args:    cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		org, _ := cmd.Flags().GetString("org")
+		meta, err := app.ImportSignerKey(cwd, org, args[0])
+		if err != nil {
+			return err
+		}
+		fmt.Printf("✅ Importerade nyckeln för %s <%s>\n", meta.Name, meta.Email)
+		fmt.Printf("   Fingeravtryck: %s\n", keys.FormatFingerprint(meta.Fingerprint))
+		fmt.Println("   Jämför fingeravtrycket med personens nyckelkontrakt innan nyckeln används.")
+		return nil
+	},
+}
+
+var keyListCmd = &cobra.Command{
+	Use:   "list",
+	Short: "Listar egna och importerade nycklar",
+	Args:  cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		org, _ := cmd.Flags().GetString("org")
+		return app.ListSignerKeys(cwd, org, os.Stdout)
+	},
+}
+
+var keyExportCmd = &cobra.Command{
+	Use:     "export <fingeravtryck>",
+	Short:   "Exporterar den publika delen av en egen nyckel",
+	Example: `docctl key export "B45B 6781 8018 218A C5A6 89EA A15B E32D EB2C 51A0" -o anna.asc`,
+	Args:    cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		output, _ := cmd.Flags().GetString("output")
+		if output == "" {
+			return app.ExportOwnPublicKey(cwd, args[0], os.Stdout)
+		}
+		var buf bytes.Buffer
+		if err := app.ExportOwnPublicKey(cwd, args[0], &buf); err != nil {
+			return err
+		}
+		if err := os.WriteFile(output, buf.Bytes(), 0o644); err != nil {
+			return fmt.Errorf("kunde inte skriva %s: %w", output, err)
+		}
+		fmt.Println("✅ Publik nyckel sparad i", output)
+		return nil
+	},
+}
+
 var orgCmd = &cobra.Command{
 	Use:   "org",
 	Short: "Hanterar föreningar",
@@ -224,8 +303,14 @@ func main() {
 	verifyCmd.Flags().String("keyring", "", "Fil med betrodda publika nycklar att verifiera mot i stället för arkivets PUBLIC_KEY.asc")
 	verifyCmd.Flags().Bool("no-ots", false, "Hoppa över kontrollen av OpenTimestamps-stämpeln")
 
+	keyImportCmd.Flags().String("org", "", "Föreningen (kortnamn) som nyckeln hör till")
+	_ = keyImportCmd.MarkFlagRequired("org")
+	keyListCmd.Flags().String("org", "", "Visa bara nycklar för en förening")
+	keyExportCmd.Flags().StringP("output", "o", "", "Fil att spara nyckeln i (standard: skriv till skärmen)")
+	keyCmd.AddCommand(keyImportCmd, keyListCmd, keyExportCmd)
+
 	rootCmd.Version = app.Version()
-	rootCmd.AddCommand(buildCmd, sealCmd, verifyCmd, initCmd, orgCmd, updateTemplatesCmd)
+	rootCmd.AddCommand(buildCmd, sealCmd, verifyCmd, keyCmd, initCmd, orgCmd, updateTemplatesCmd)
 	if err := rootCmd.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "Fel:", err)
 		os.Exit(1)
