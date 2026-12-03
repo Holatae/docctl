@@ -216,3 +216,61 @@ func TestSealWritesMetadata(t *testing.T) {
 		t.Errorf("sealed-at = %v, Result.SealedAt = %v", m.SealedAt, res.SealedAt)
 	}
 }
+
+func TestMultiManifestRoundTrip(t *testing.T) {
+	at := time.Date(2026, 12, 3, 18, 0, 0, 0, time.UTC)
+	signers := []SignerEntry{
+		{strings.Repeat("A", 40), "Mötesordförande", "Anna Andersson"},
+		{strings.Repeat("B", 64), "Justerare", "Bertil Berg"},
+	}
+	data, err := buildMultiManifest([]FileEntry{{"a.pdf", strings.Repeat("a", 64)}}, at, "docctl test", signers, nil, SwedishTexts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := ParseManifest(data)
+	if err != nil {
+		t.Fatalf("ParseManifest: %v\n%s", err, data)
+	}
+	if m.FormatVersion != FormatVersionMultiSigner || !m.PreparedAt.Equal(at) || m.Generator != "docctl test" {
+		t.Errorf("fel metadata: %+v", m)
+	}
+	if !slices.Equal(m.Signers, signers) {
+		t.Errorf("Signers = %+v", m.Signers)
+	}
+	if !strings.Contains(string(data), "## Signerare\n\n```docctl-signers\n"+strings.Repeat("A", 40)+"  Mötesordförande  Anna Andersson\n") {
+		t.Errorf("oväntat signerarblock:\n%s", data)
+	}
+}
+
+func TestParseMultiManifestRejects(t *testing.T) {
+	fpA := strings.Repeat("A", 40)
+	fpB := strings.Repeat("B", 40)
+	valid, err := buildMultiManifest([]FileEntry{{"a.pdf", strings.Repeat("a", 64)}}, time.Now(), "",
+		[]SignerEntry{{fpA, "Ordförande", "Anna"}, {fpB, "Justerare", "Bertil"}}, nil, SwedishTexts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseManifest(valid); err != nil {
+		t.Fatalf("giltigt manifest underkändes: %v", err)
+	}
+	v := string(valid)
+	cases := map[string]string{
+		"saknat signerarblock":    strings.Replace(v, signersFence, "```", 1),
+		"tomt signerarblock":      strings.Replace(v, fpA+"  Ordförande  Anna\n"+fpB+"  Justerare  Bertil\n", "", 1),
+		"signer-fingerprint":      strings.Replace(v, "format-version: 2\n", "format-version: 2\nsigner-fingerprint: "+fpA+"\n", 1),
+		"saknad prepared-at":      strings.Replace(v, "prepared-at: ", "prepared: ", 1),
+		"dubblett":                strings.Replace(v, fpB+"  Justerare", fpA+"  Justerare", 1),
+		"kort fingeravtryck":      strings.Replace(v, fpA, "AAAAAAAA", 1),
+		"gemener i fingeravtryck": strings.Replace(v, fpA, strings.ToLower(fpA), 1),
+		"saknat namn":             strings.Replace(v, "  Ordförande  Anna", "  Ordförande", 1),
+		"tom roll":                strings.Replace(v, "  Ordförande  Anna", "    Anna", 1),
+		"dubbla mellanslag":       strings.Replace(v, "  Anna", "  Anna  Andersson", 1),
+		"två signerarblock":       v + signersFence + "\n```\n",
+		"signerare i version 1":   strings.Replace(strings.Replace(v, "format-version: 2", "format-version: 1", 1), "prepared-at", "sealed-at", 1),
+	}
+	for name, data := range cases {
+		if _, err := ParseManifest([]byte(data)); err == nil {
+			t.Errorf("%s: ParseManifest accepterade ett ogiltigt manifest:\n%s", name, data)
+		}
+	}
+}

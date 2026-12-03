@@ -1,6 +1,6 @@
 # Manifestformat för förseglade arkiv
 
-**Formatversion:** 1
+**Formatversion:** 1 (en signerare) och 2 (flera signerare, avsnitt 9)
 
 Det här dokumentet beskriver hur ett arkiv som förseglats med docctl är
 uppbyggt, så att andra program kan verifiera eller skapa kompatibla arkiv utan
@@ -109,6 +109,8 @@ flera gånger.
 
 Program SKA ignorera nycklar de inte känner till. Nya valfria nycklar kan
 alltså läggas till utan att formatversionen ändras.
+
+Tabellen gäller formatversion 1. Formatversion 2 beskrivs i avsnitt 9.
 
 `sealed-at` och `signer-fingerprint` är påståenden från den som förseglade.
 Det är signaturen (avsnitt 5) som bevisar vem som signerade, och en
@@ -241,7 +243,134 @@ arkivet inte innehåller filer som saknas i förteckningen.
 Filnamn i förteckningen är i NFC. På filsystem som lagrar namn i en annan
 normalform kan `sha256sum` rapportera att en fil saknas trots att den finns.
 
-## 9. Äldre format (version 0)
+## 9. Flera signerare (version 2)
+
+I formatversion 2 signerar flera personer samma manifest, var och en med sin
+egen nyckel. Manifestet skapas en gång ("förbereds") med listan över
+signerare, och varje signerare lägger sedan till en egen avskild signatur.
+Arkivet är komplett när alla i listan har signerat.
+
+### 9.1 Filer
+
+| Fil | Innehåll | I filförteckningen |
+|---|---|---|
+| `ATTESTATION.md` | Manifestet | Nej |
+| `keys/<FP>.asc` | Signerarens publika nyckel, ASCII-armerad, en per signerare | Ja |
+| `signatures/<FP>.sig` | Signerarens avskilda signatur över `ATTESTATION.md` | Nej |
+| `signatures/<FP>.sig.ots` | Valfritt OpenTimestamps-bevis över signaturen | Nej |
+
+`<FP>` är signerarens fullständiga fingeravtryck (primärnyckeln), hex med
+versaler. `ATTESTATION.md.sig`, `ATTESTATION.md.sig.ots` och `PUBLIC_KEY.asc`
+finns inte i version 2. Mapparna `keys/` och `signatures/` är reserverade
+bara i arkivets rot.
+
+### 9.2 Manifest
+
+Manifestet har samma kodning och struktur som i version 1 (avsnitt 2–3), med
+tre skillnader:
+
+1. Metadatablocket har `format-version: 2` och `prepared-at` (tiden då
+   manifestet skapades, RFC 3339 med tidszon) i stället för `sealed-at`. Det
+   FÅR INTE innehålla `signer-fingerprint`.
+2. Det finns ett tredje block, signerarlistan, som börjar med
+   ` ```docctl-signers ` och MÅSTE förekomma exakt en gång.
+3. Filförteckningen MÅSTE innehålla `keys/<FP>.asc` för varje signerare och
+   alla filer i arkivet utom `ATTESTATION.md`, `signatures/` i roten och
+   systemfiler (avsnitt 4.2).
+
+Varje rad i signerarlistan är
+
+```
+<fingeravtryck>  <roll>  <namn>
+```
+
+- `<fingeravtryck>` är 40 (v4) eller 64 (v6) hexadecimala tecken med versaler.
+- Fälten skiljs åt av exakt två mellanslag.
+- `<roll>` och `<namn>` är inte tomma och innehåller inga kontrolltecken och
+  inga upprepade mellanslag.
+- Samma fingeravtryck FÅR INTE förekomma flera gånger.
+- Ordningen är den ordning signerarna angavs, t.ex. ordförande, sekreterare
+  och justerare.
+
+Exempel (hasharna är förkortade):
+
+````markdown
+# Arkivmanifest
+
+Undertecknade intygar härmed att nedanstående filer
+utgör det formellt justerade och godkända dokumentet.
+
+## Metadata
+
+```docctl-manifest
+format: docctl-manifest
+format-version: 2
+prepared-at: 2026-12-03T18:30:00+01:00
+generator: docctl v1.1.0
+organization: Miljöföreningen
+```
+
+## Signerare
+
+```docctl-signers
+B45B67818018218AC5A689EAA15BE32DEB2C51A0  Mötesordförande  Anna Andersson
+4D11D7223B112B41130FBB1694B3E5B76A19EA4A  Justerare  Bertil Berg
+```
+
+## Arkivinnehåll (SHA-256)
+
+```sha256sums
+6f1c…  keys/4D11D7223B112B41130FBB1694B3E5B76A19EA4A.asc
+02b1…  keys/B45B67818018218AC5A689EAA15BE32DEB2C51A0.asc
+ca97…  protokoll.pdf
+```
+````
+
+### 9.3 Signaturer
+
+Varje `signatures/<FP>.sig` är en avskild, ASCII-armerad OpenPGP-signatur
+över de exakta bytesen i `ATTESTATION.md`, med samma krav som i avsnitt 5.
+Signaturen MÅSTE vara gjord med nyckeln `<FP>`. En signerare BÖR kontrollera
+att arkivets filer stämmer med manifestet innan den signerar.
+
+Eftersom alla signerar samma manifest kan signaturerna läggas till i valfri
+ordning och oberoende av varandra, t.ex. av olika personer som var och en
+lägger till sin fil i git.
+
+### 9.4 Verifiering
+
+En verifierare MÅSTE för varje signerare i listan:
+
+1. kontrollera att `signatures/<FP>.sig` finns och är en giltig signatur över
+   `ATTESTATION.md`, gjord med nyckeln `<FP>`. Nyckelns giltighet bedöms vid
+   signaturens skapandetid (avsnitt 6).
+2. jämföra `<FP>` med en betrodd källa, till exempel nyckelkontraktet.
+   Arkivets egna `keys/<FP>.asc` bevisar inte vem som har signerat.
+
+Arkivet är giltigt bara om **alla** signerare har giltiga signaturer och
+filförteckningen stämmer. Filer i `signatures/` från nycklar som inte står i
+listan räknas som filer utanför förteckningen.
+
+Med docctl:
+
+```bash
+docctl verify arkiv/ --fingerprint <FP1> --fingerprint <FP2> --fingerprint <FP3>
+docctl verify arkiv/ --keyring styrelsens-nycklar.asc
+```
+
+Manuellt:
+
+```bash
+cd arkiv/
+for k in keys/*.asc; do gpg --import "$k"; done   # eller betrodda nycklar
+for s in signatures/*.sig; do gpg --verify "$s" ATTESTATION.md; done
+awk '/^```$/{f=0} f; /^```sha256sums$/{f=1}' ATTESTATION.md | sha256sum --strict -c -
+```
+
+Kontrollera även att det finns en signatur för varje rad i signerarlistan
+och att fingeravtrycken är de förväntade.
+
+## 10. Äldre format (version 0)
 
 Arkiv som förseglades innan formatversion 1 infördes saknar metadatablock.
 Filförteckningen består då av rader på formen
@@ -252,9 +381,9 @@ Filförteckningen består då av rader på formen
 
 och förseglingstiden saknar tidszon. Signatur och publik nyckel är desamma som
 i version 1. `docctl verify` kan verifiera sådana arkiv och varnar för att
-formatet är äldre. Nya arkiv skrivs alltid i den senaste versionen.
+formatet är äldre.
 
-## 10. Versionshantering
+## 11. Versionshantering
 
 `format-version` räknas upp när formatet ändras på ett sätt som äldre program
 inte kan hantera. Ett program FÅR INTE försöka tolka ett manifest med en
