@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"docctl/internal/keys"
+	"github.com/Holatae/docctl/internal/keys"
 )
 
 func TestFormatFingerprint(t *testing.T) {
