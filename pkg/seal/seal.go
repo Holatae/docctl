@@ -48,24 +48,33 @@ var (
 type Texts struct {
 	Title       string
 	Attestation string
-	Metadata    string
-	Contents    string
+	// MultiAttestation är intygandet i ett manifest med flera signerare
+	// (formatversion 2). Tomt betyder Attestation.
+	MultiAttestation string
+	Metadata         string
+	// Signers är rubriken för signerarlistan. Tomt betyder "Signers".
+	Signers  string
+	Contents string
 }
 
 // SwedishTexts är standardtexterna.
 var SwedishTexts = Texts{
-	Title:       "Arkivmanifest",
-	Attestation: "Undertecknad intygar härmed att nedanstående filer\nutgör det formellt justerade och godkända dokumentet.",
-	Metadata:    "Metadata",
-	Contents:    "Arkivinnehåll (SHA-256)",
+	Title:            "Arkivmanifest",
+	Attestation:      "Undertecknad intygar härmed att nedanstående filer\nutgör det formellt justerade och godkända dokumentet.",
+	MultiAttestation: "Undertecknade intygar härmed att nedanstående filer\nutgör det formellt justerade och godkända dokumentet.",
+	Metadata:         "Metadata",
+	Signers:          "Signerare",
+	Contents:         "Arkivinnehåll (SHA-256)",
 }
 
 // EnglishTexts är engelska texter för manifestet.
 var EnglishTexts = Texts{
-	Title:       "Archive manifest",
-	Attestation: "The undersigned hereby certifies that the files listed below\nconstitute the formally approved document.",
-	Metadata:    "Metadata",
-	Contents:    "Archive contents (SHA-256)",
+	Title:            "Archive manifest",
+	Attestation:      "The undersigned hereby certifies that the files listed below\nconstitute the formally approved document.",
+	MultiAttestation: "The undersigned hereby certify that the files listed below\nconstitute the formally approved document.",
+	Metadata:         "Metadata",
+	Signers:          "Signers",
+	Contents:         "Archive contents (SHA-256)",
 }
 
 // Options styr förseglingen. Nollvärdet förseglar utan tidsstämpel och ZIP.
@@ -149,6 +158,20 @@ func Seal(dir string, signer Signer, opts Options) (*Result, error) {
 		return nil, ErrAlreadySealed
 	}
 
+	// En mapp som är förberedd för flera signerare har nycklar och
+	// signaturer i egna mappar. De hör till den förberedelsen och ska inte
+	// förseglas som vanliga filer, utan tas bort när förseglingen ersätter
+	// den.
+	exclude := opts.Exclude
+	multiPrepared := false
+	if data, err := os.ReadFile(filepath.Join(dir, ManifestName)); err == nil && isMultiManifest(data) {
+		if !opts.Force {
+			return nil, fmt.Errorf("%w: mappen är förberedd för signering med flera personer", ErrAlreadySealed)
+		}
+		multiPrepared = true
+		exclude = multiExclude(opts.Exclude, true)
+	}
+
 	zipPath := ""
 	if opts.ZIPPath != "" {
 		zipPath, err = filepath.Abs(opts.ZIPPath)
@@ -176,7 +199,7 @@ func Seal(dir string, signer Signer, opts Options) (*Result, error) {
 
 	logf("🔒 Förseglar arkivet...")
 
-	files, err := collectFiles(dir, opts.Exclude)
+	files, err := collectFiles(dir, exclude)
 	if err != nil {
 		return nil, err
 	}
@@ -224,6 +247,14 @@ func Seal(dir string, signer Signer, opts Options) (*Result, error) {
 		{SignatureName, sig},
 	}); err != nil {
 		return nil, err
+	}
+
+	if multiPrepared {
+		for _, name := range []string{SignaturesDir, KeysDir} {
+			if err := os.RemoveAll(filepath.Join(dir, name)); err != nil {
+				return nil, fmt.Errorf("kunde inte ta bort %s från den tidigare förberedelsen: %w", name, err)
+			}
+		}
 	}
 
 	// En tidsstämpel från en tidigare försegling hör till den gamla

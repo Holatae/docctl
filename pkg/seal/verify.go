@@ -85,7 +85,13 @@ type Report struct {
 	// Unexpected är filer som finns i arkivet men saknas i manifestet.
 	Unexpected []string
 
-	// Timestamp är status för OpenTimestamps-beviset.
+	// Signers är resultatet per signerare för ett arkiv med flera
+	// signerare (formatversion 2). För formatversion 0 och 1 är listan tom
+	// och resultatet står i SignerFingerprint m.fl.
+	Signers []SignerReport
+
+	// Timestamp är status för OpenTimestamps-beviset. För ett arkiv med
+	// flera signerare är det den sämsta statusen bland signaturerna.
 	Timestamp TimestampStatus
 	// TimestampInfo är utdata från ots verify.
 	TimestampInfo string
@@ -95,6 +101,21 @@ type Report struct {
 	// Warnings är förhållanden som inte underkänner arkivet men som
 	// mottagaren bör känna till.
 	Warnings []string
+}
+
+// SignerReport är verifieringsresultatet för en signerare i ett arkiv med
+// flera signerare.
+type SignerReport struct {
+	SignerStatus
+	// Identities är användar-ID:n för nyckeln som signaturen verifierades med.
+	Identities []string
+	// Trusted är sant om signeraren matchar ett betrott fingeravtryck eller
+	// en nyckel i VerifyOptions.Keyring.
+	Trusted bool
+	// Timestamp är status för signaturens OpenTimestamps-bevis.
+	Timestamp TimestampStatus
+	// TimestampInfo är utdata från ots verify.
+	TimestampInfo string
 }
 
 // OK rapporterar om arkivet är oförändrat och korrekt signerat.
@@ -132,12 +153,7 @@ func ReadKeyring(path string) (openpgp.EntityList, error) {
 	if err != nil {
 		return nil, err
 	}
-	var el openpgp.EntityList
-	if bytes.Contains(data, []byte("-----BEGIN PGP")) {
-		el, err = openpgp.ReadArmoredKeyRing(bytes.NewReader(data))
-	} else {
-		el, err = openpgp.ReadKeyRing(bytes.NewReader(data))
-	}
+	el, err := readKeys(data)
 	if err != nil {
 		return nil, fmt.Errorf("kunde inte läsa nycklarna i %s: %w", path, err)
 	}
@@ -167,7 +183,7 @@ func VerifyDir(dir string, opts VerifyOptions) (*Report, error) {
 	if err := verifyFS(os.DirFS(dir), r, opts); err != nil {
 		return nil, err
 	}
-	verifyTimestamp(r, opts, func() (string, func(), error) { return dir, func() {}, nil }, os.DirFS(dir))
+	verifyTimestamps(r, opts, os.DirFS(dir), func([]string) (string, func(), error) { return dir, func() {}, nil })
 	return r, nil
 }
 
@@ -197,7 +213,7 @@ func VerifyZIP(zipPath string, opts VerifyOptions) (*Report, error) {
 	if err := verifyFS(&zr.Reader, r, opts); err != nil {
 		return nil, err
 	}
-	verifyTimestamp(r, opts, func() (string, func(), error) {
+	verifyTimestamps(r, opts, &zr.Reader, func(names []string) (string, func(), error) {
 		// ots behöver filerna på disk, så signaturen och tidsstämpeln
 		// packas upp till en temporär mapp.
 		tmp, err := os.MkdirTemp("", "docctl-verify-")
@@ -205,10 +221,14 @@ func VerifyZIP(zipPath string, opts VerifyOptions) (*Report, error) {
 			return "", nil, err
 		}
 		cleanup := func() { _ = os.RemoveAll(tmp) }
-		for _, name := range []string{SignatureName, TimestampName} {
+		for _, name := range names {
 			data, err := readLimited(&zr.Reader, name)
+			dest := filepath.Join(tmp, filepath.FromSlash(name))
 			if err == nil {
-				err = os.WriteFile(filepath.Join(tmp, name), data, 0o600)
+				err = os.MkdirAll(filepath.Dir(dest), 0o700)
+			}
+			if err == nil {
+				err = os.WriteFile(dest, data, 0o600)
 			}
 			if err != nil {
 				cleanup()
@@ -216,7 +236,7 @@ func VerifyZIP(zipPath string, opts VerifyOptions) (*Report, error) {
 			}
 		}
 		return tmp, cleanup, nil
-	}, &zr.Reader)
+	})
 	return r, nil
 }
 
@@ -241,18 +261,17 @@ func verifyFS(fsys fs.FS, r *Report, opts VerifyOptions) error {
 	if err != nil {
 		return fmt.Errorf("hittar inget läsbart %s, arkivet verkar inte vara förseglat: %w", ManifestName, err)
 	}
+	if isMultiManifest(manifest) {
+		return verifyMultiFS(fsys, r, opts, manifest)
+	}
 	sig, err := readLimited(fsys, SignatureName)
 	if err != nil {
 		return fmt.Errorf("hittar ingen läsbar signatur (%s): %w", SignatureName, err)
 	}
 
-	trusted := map[string]bool{}
-	for _, fp := range opts.TrustedFingerprints {
-		n, err := NormalizeFingerprint(fp)
-		if err != nil {
-			return err
-		}
-		trusted[n] = true
+	trusted, err := trustedSet(opts.TrustedFingerprints)
+	if err != nil {
+		return err
 	}
 
 	pubKey, pubErr := readLimited(fsys, PublicKeyName)
@@ -276,6 +295,85 @@ func verifyFS(fsys fs.FS, r *Report, opts VerifyOptions) error {
 			r.warn("förseglingstiden i manifestet (%s) skiljer sig från signaturens tid (%s)",
 				m.SealedAt.Format(time.RFC3339), r.SignedAt.Format(time.RFC3339))
 		}
+	}
+
+	checkFiles(fsys, r, m)
+	return nil
+}
+
+// trustedSet normaliserar de betrodda fingeravtrycken.
+func trustedSet(fps []string) (map[string]bool, error) {
+	trusted := map[string]bool{}
+	for _, fp := range fps {
+		n, err := NormalizeFingerprint(fp)
+		if err != nil {
+			return nil, err
+		}
+		trusted[n] = true
+	}
+	return trusted, nil
+}
+
+// verifyMultiFS verifierar ett arkiv med flera signerare (formatversion 2).
+// Arkivet godkänns bara om varje signerare i manifestet har en giltig
+// signatur och, om betrodda nycklar anges, är betrodd.
+func verifyMultiFS(fsys fs.FS, r *Report, opts VerifyOptions, manifest []byte) error {
+	trusted, err := trustedSet(opts.TrustedFingerprints)
+	if err != nil {
+		return err
+	}
+	m, err := ParseManifest(manifest)
+	if err != nil {
+		r.problem("manifestet kunde inte tolkas: %v", err)
+		return nil
+	}
+	r.Manifest = m
+
+	now := time.Now
+	if opts.Now != nil {
+		now = opts.Now
+	}
+	allValid := true
+	for _, entry := range m.Signers {
+		st, key := checkSigner(fsys, manifest, entry, opts.Keyring)
+		sr := SignerReport{SignerStatus: st, Timestamp: TimestampMissing}
+		if key != nil {
+			for name := range key.Identities {
+				sr.Identities = append(sr.Identities, name)
+			}
+			sort.Strings(sr.Identities)
+		}
+		who := fmt.Sprintf("%s (%s, %s)", entry.Name, entry.Role, entry.Fingerprint)
+		switch st.State {
+		case SignerPending:
+			allValid = false
+			r.problem("%s har inte signerat", who)
+		case SignerInvalid:
+			allValid = false
+			r.problem("signaturen från %s är ogiltig: %s", who, st.Problem)
+		case SignerSigned:
+			if st.SignedAt.After(now().Add(5 * time.Minute)) {
+				r.warn("signaturen från %s är daterad i framtiden (%s)", who, st.SignedAt.Format(time.RFC3339))
+			}
+			if !m.PreparedAt.IsZero() && st.SignedAt.Before(m.PreparedAt.Add(-time.Hour)) {
+				r.warn("signaturen från %s (%s) är daterad före förberedelsen (%s)", who,
+					st.SignedAt.Format(time.RFC3339), m.PreparedAt.Format(time.RFC3339))
+			}
+			switch {
+			case len(trusted) > 0:
+				sr.Trusted = trusted[entry.Fingerprint]
+				if !sr.Trusted {
+					r.problem("signeraren %s matchar inget av de betrodda fingeravtrycken", who)
+				}
+			case len(opts.Keyring) > 0:
+				sr.Trusted = true
+			}
+		}
+		r.Signers = append(r.Signers, sr)
+	}
+	r.SignatureValid = allValid && len(m.Signers) > 0
+	if len(trusted) == 0 && len(opts.Keyring) == 0 {
+		r.warn("inget betrott fingeravtryck eller nyckelring angavs. Signaturerna är bara kontrollerade mot arkivets egna nycklar i %s/, vilket inte bevisar vem som signerade. Jämför fingeravtrycken med nyckelkontrakten", KeysDir)
 	}
 
 	checkFiles(fsys, r, m)
@@ -446,6 +544,7 @@ func parseLegacyManifest(data []byte) (*Manifest, error) {
 
 // checkFiles jämför filerna i fsys med manifestet.
 func checkFiles(fsys fs.FS, r *Report, m *Manifest) {
+	multi := m.FormatVersion == FormatVersionMultiSigner
 	onDisk := map[string]string{} // NFC-sökväg → namn i fsys
 	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -468,12 +567,19 @@ func checkFiles(fsys fs.FS, r *Report, m *Manifest) {
 			return nil
 		}
 		rel := norm.NFC.String(p)
-		// Bara manifest, signatur och tidsstämpel i roten står utanför
-		// manifestet. Allt annat, även rester av temporära filer, måste
-		// finnas i manifestet.
-		switch rel {
-		case ManifestName, SignatureName, TimestampName:
-			return nil
+		// Bara förseglingens egna filer står utanför manifestet: manifest,
+		// signatur och tidsstämpel i roten, eller för flera signerare
+		// signerarnas filer i signatures/. Allt annat, även rester av
+		// temporära filer, måste finnas i manifestet.
+		if multi {
+			if isMultiSealPath(rel, m) {
+				return nil
+			}
+		} else {
+			switch rel {
+			case ManifestName, SignatureName, TimestampName:
+				return nil
+			}
 		}
 		if d.Type()&fs.ModeSymlink != 0 {
 			r.problem("arkivet innehåller en symbolisk länk: %s", rel)
@@ -520,7 +626,13 @@ func checkFiles(fsys fs.FS, r *Report, m *Manifest) {
 		}
 	}
 	sort.Strings(r.Unexpected)
-	if !inManifest[PublicKeyName] {
+	if multi {
+		for _, s := range m.Signers {
+			if !inManifest[KeyPath(s.Fingerprint)] {
+				r.problem("manifestet omfattar inte %s", KeyPath(s.Fingerprint))
+			}
+		}
+	} else if !inManifest[PublicKeyName] {
 		r.problem("manifestet omfattar inte %s", PublicKeyName)
 	}
 }
@@ -538,36 +650,67 @@ func hashFS(fsys fs.FS, name string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// verifyTimestamp kontrollerar OpenTimestamps-beviset med ots. Resultatet
+// materializeFunc gör filerna names (sökvägar med '/') tillgängliga på disk
+// och returnerar mappen de ligger i och en funktion som städar upp.
+type materializeFunc func(names []string) (string, func(), error)
+
+// verifyTimestamps kontrollerar OpenTimestamps-bevisen med ots. Resultatet
 // påverkar inte om arkivet godkänns, eftersom ots ofta behöver en
 // Bitcoin-nod eller väntar på bekräftelse.
-func verifyTimestamp(r *Report, opts VerifyOptions, prepare func() (string, func(), error), fsys fs.FS) {
-	if _, err := fs.Stat(fsys, TimestampName); err != nil {
-		r.Timestamp = TimestampMissing
+func verifyTimestamps(r *Report, opts VerifyOptions, fsys fs.FS, materialize materializeFunc) {
+	if len(r.Signers) == 0 {
+		var w string
+		r.Timestamp, r.TimestampInfo, w = checkOTS(fsys, SignatureName, TimestampName, opts, materialize)
+		if w != "" {
+			r.warn("%s", w)
+		}
 		return
 	}
-	r.Timestamp = TimestampNotChecked
+
+	warned := map[string]bool{}
+	for i := range r.Signers {
+		s := &r.Signers[i]
+		var w string
+		s.Timestamp, s.TimestampInfo, w = checkOTS(fsys, SignaturePath(s.Fingerprint), SignatureTimestampPath(s.Fingerprint), opts, materialize)
+		if w != "" && !warned[w] {
+			warned[w] = true
+			r.warn("%s (%s)", w, s.Name)
+		}
+	}
+	// Den sammanlagda statusen är den sämsta, så att en saknad eller
+	// misslyckad tidsstämpel inte döljs av de andra.
+	rank := map[TimestampStatus]int{TimestampFailed: 0, TimestampMissing: 1, TimestampNotChecked: 2, TimestampVerified: 3}
+	r.Timestamp = TimestampVerified
+	for _, s := range r.Signers {
+		if rank[s.Timestamp] < rank[r.Timestamp] {
+			r.Timestamp = s.Timestamp
+		}
+	}
+}
+
+// checkOTS kontrollerar tidsstämpeln otsName för signaturen sigName i fsys.
+// Den returnerar status, utdata från ots och en eventuell varning.
+func checkOTS(fsys fs.FS, sigName, otsName string, opts VerifyOptions, materialize materializeFunc) (TimestampStatus, string, string) {
+	if _, err := fs.Stat(fsys, otsName); err != nil {
+		return TimestampMissing, "", ""
+	}
 	if !opts.OTS {
-		return
+		return TimestampNotChecked, "", ""
 	}
 	if _, err := exec.LookPath("ots"); err != nil {
-		r.warn("arkivet har en OpenTimestamps-stämpel men programmet 'ots' saknas, så den kontrollerades inte")
-		return
+		return TimestampNotChecked, "", "arkivet har en OpenTimestamps-stämpel men programmet 'ots' saknas, så den kontrollerades inte"
 	}
-	dir, cleanup, err := prepare()
+	dir, cleanup, err := materialize([]string{sigName, otsName})
 	if err != nil {
-		r.warn("tidsstämpeln kunde inte kontrolleras: %v", err)
-		return
+		return TimestampNotChecked, "", fmt.Sprintf("tidsstämpeln kunde inte kontrolleras: %v", err)
 	}
 	defer cleanup()
-	cmd := exec.Command("ots", "verify", TimestampName)
+	cmd := exec.Command("ots", "verify", filepath.FromSlash(otsName))
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
-	r.TimestampInfo = strings.TrimSpace(string(out))
+	info := strings.TrimSpace(string(out))
 	if err != nil {
-		r.Timestamp = TimestampFailed
-		r.warn("tidsstämpeln kunde inte verifieras med ots: %s", r.TimestampInfo)
-		return
+		return TimestampFailed, info, fmt.Sprintf("tidsstämpeln kunde inte verifieras med ots: %s", info)
 	}
-	r.Timestamp = TimestampVerified
+	return TimestampVerified, info, ""
 }
