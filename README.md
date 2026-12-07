@@ -234,7 +234,9 @@ Används för t.ex. avtal, motioner och propositioner. Samma frontmatter-format 
 │       └── modul_styrdokument.typ
 │
 ├── .keys/                       # Signeringsnycklar (aldrig i git)
-│   └── {OrgID}_{FP}.asc
+│   ├── {OrgID}_{FP}.asc         # Egna privata nycklar
+│   └── publika/
+│       └── {OrgID}_{FP}.asc     # Andras importerade publika nycklar
 │
 ├── {OrgID}/
 │   ├── mallar/
@@ -280,6 +282,25 @@ Signeringsnycklar genereras och hanteras via TUI:
 - Lagras som ASCII-armored PGP-filer i `.keys/`
 - `.keys/`-mappen är undantagen från git via `.gitignore`
 - Publika nyckeln exporteras automatiskt som `PUBLIC_KEY.asc` vid försegling
+
+### Andras publika nycklar
+
+För att flera personer ska kunna signera samma dokument behöver den som
+förbereder signeringen de andras publika nycklar. De sparas lokalt i
+`.keys/publika/` och kommer aldrig med i git.
+
+```bash
+# Hos den som ska signera: exportera den publika nyckeln och skicka filen
+docctl key export "B45B 6781 8018 218A C5A6 89EA A15B E32D EB2C 51A0" -o anna.asc
+
+# Hos den som förbereder signeringen: importera och kontrollera
+docctl key import anna.asc --org MIFF
+docctl key list --org MIFF
+```
+
+Jämför alltid fingeravtrycket med personens nyckelkontrakt innan nyckeln
+används. Filer med privata nycklar, flera nycklar eller nycklar som har gått ut
+eller är återkallade avvisas.
 
 ---
 
