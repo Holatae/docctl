@@ -235,8 +235,8 @@ docctl verify Arkivpaket.zip --keyring betrodda-nycklar.asc
    inga anges, mot arkivets `PUBLIC_KEY.asc`. Nyckelns giltighet bedöms vid
    signaturens skapandetid (avsnitt 6).
 3. Jämför signerarens fullständiga fingeravtryck med `--fingerprint`. Anges
-   varken `--fingerprint` eller `--keyring` godkänns arkivet bara med en
-   tydlig varning.
+   varken `--fingerprint` eller `--keyring` kan signerarens identitet inte
+   fastställas (se nedan).
 4. Kontrollerar att `signer-fingerprint` i manifestet är signerarens.
 5. Kontrollerar varje fils SHA-256 och rapporterar ändrade och saknade filer
    samt filer som saknas i förteckningen.
@@ -246,6 +246,31 @@ docctl verify Arkivpaket.zip --keyring betrodda-nycklar.asc
 
 Ett ZIP-arkiv verifieras utan att packas upp. Poster med osäkra namn (`..`,
 absoluta sökvägar, `\`) underkänner arkivet.
+
+#### Resultat med tre utfall
+
+Varje kontroll ger ett av tre utfall: **godkänd**, **underkänd** eller **kan
+inte fastställas**. Det sista betyder att inget fel har hittats men att
+underlaget inte räcker för att avgöra kontrollen. En annan implementation
+bör skilja på samma sätt.
+
+| Kontroll | Underkänd om | Kan inte fastställas om |
+|---|---|---|
+| Dokumentintegritet | En fil är ändrad, saknas eller står inte i förteckningen, eller manifestet kan inte tolkas | – |
+| Signatur | En signatur är ogiltig eller gjord med en annan nyckel än manifestet anger | Ingen giltig signatur finns att kontrollera |
+| Nyckelns giltighet | Nyckeln var utgången vid signeringen, är hårt återkallad eller använder en svag algoritm | Nyckeln har återkallats mjukt efter signeringen (tiden kan då bara bekräftas med ett tidsbevis), eller signaturen kunde inte kontrolleras |
+| Signerarens identitet | Signeraren matchar inget av de angivna betrodda fingeravtrycken | Inget betrott fingeravtryck eller betrodd nyckel angavs |
+| Alla har signerat (bara version 2) | – | Någon i signerarlistan har inte signerat |
+| Tidsbevis | – | Beviset saknas, är inte kontrollerat eller kunde inte verifieras (`ots` skiljer inte på ett ogiltigt bevis och ett som väntar på bekräftelse) |
+
+Sammanfattningen är **underkänd** om någon kontroll är underkänd, **godkänd**
+om alla kontroller utom tidsbeviset är godkända, och annars **kan inte
+fastställas**.
+
+`docctl verify` ger exit-kod 1 när arkivet är ändrat, en signatur eller
+nyckel är ogiltig eller någon inte har signerat. Med `--strict` ger den
+exit-kod 1 för allt som inte är godkänt, även när signeraren inte är
+kontrollerad mot en betrodd källa.
 
 ### Manuellt
 
