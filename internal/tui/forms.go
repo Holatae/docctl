@@ -135,7 +135,7 @@ func createKeySelectionForm(orgKeys []keys.KeyMeta) *huh.Form {
 func createPinInputForm() *huh.Form {
 	return huh.NewForm(
 		huh.NewGroup(
-			huh.NewInput().Title("PIN-kod:").Key("pin").EchoMode(huh.EchoModePassword),
+			huh.NewInput().Title("Lösenfras:").Key("pin").EchoMode(huh.EchoModePassword),
 		),
 	)
 }
@@ -163,13 +163,13 @@ func createGenerateKeyForm(orgs map[string]app.Association) *huh.Form {
 				huh.NewOption("3 år", "3y"),
 				huh.NewOption("Inget utgångsdatum", "none"),
 			),
-			huh.NewInput().Title("PIN-kod:").Key("pin").EchoMode(huh.EchoModePassword).
-				Description(fmt.Sprintf("Minst %d tecken. Skyddar nyckeln om .keys/ skulle läcka.", keys.MinPINLength)).
-				Value(&pin).Validate(keys.ValidatePIN),
-			huh.NewInput().Title("Bekräfta PIN-kod:").Key("pin_confirm").EchoMode(huh.EchoModePassword).
+			huh.NewInput().Title("Lösenfras:").Key("pin").EchoMode(huh.EchoModePassword).
+				Description(fmt.Sprintf("Minst %d tecken, gärna några slumpvis valda ord. Skyddar nyckeln om nyckelfilen skulle läcka.", keys.MinPassphraseLength)).
+				Value(&pin).Validate(keys.ValidatePassphrase),
+			huh.NewInput().Title("Bekräfta lösenfrasen:").Key("pin_confirm").EchoMode(huh.EchoModePassword).
 				Validate(func(s string) error {
 					if s != pin {
-						return fmt.Errorf("PIN-koderna matchar inte")
+						return fmt.Errorf("lösenfraserna matchar inte")
 					}
 					return nil
 				}),

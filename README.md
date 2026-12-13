@@ -130,14 +130,14 @@ settings:
 #   -k, --key-file  Sökväg till krypterad docctl-nyckelfil (.asc)
 #   --gpg-key       Signera med en nyckel i gpg i stället (fingeravtryck).
 #                   Fungerar med befintliga nycklar, smartkort och YubiKey.
-#   --pin-file      Fil med PIN-koden (för skript, använd chmod 600)
+#   --pin-file      Fil med lösenfrasen (för skript, använd chmod 600)
 #   --dir           Försegla en godtycklig mapp i stället för arkiv/
 #   --zip, --ots    Skapa ZIP-paket / OpenTimestamps-stämpel. Går före
 #                   config.yaml, t.ex. --zip=false
 #   -f, --force     Tvinga omförsegling
-# PIN-koden frågas efter interaktivt. I skript kan den i stället läsas från
+# Lösenfrasen frågas efter interaktivt. I skript kan den i stället läsas från
 # --pin-file eller miljövariabeln DOCCTL_PIN. Den gamla flaggan -p/--pin
-# fungerar fortfarande men är osäker: PIN-koden hamnar i skalhistoriken och
+# fungerar fortfarande men är osäker: lösenfrasen hamnar i skalhistoriken och
 # syns för andra användare i processlistan.
 
 # Verifiera ett förseglat arkiv (mapp eller ZIP)
@@ -278,7 +278,12 @@ Signeringsnycklar genereras och hanteras via TUI:
 
 **Inställningar → Nyckelhantering → Skapa ny signeringsnyckel**
 
-- Nycklar är EdDSA-nycklar krypterade med en PIN
+- Nycklar är Ed25519-nycklar krypterade med en lösenfras på minst 12 tecken,
+  med Argon2 och AEAD (RFC 9580). GnuPG före version 2.5 kan inte läsa
+  sådana nyckelfiler direkt
+- Nycklar från äldre versioner skyddas av en PIN-kod och ett svagare skydd.
+  `docctl key protect <fingeravtryck>` krypterar om dem med en ny lösenfras.
+  Fingeravtrycket ändras inte
 - Lagras som ASCII-armored PGP-filer i `.keys/`
 - `.keys/`-mappen är undantagen från git via `.gitignore`
 - Publika nyckeln exporteras automatiskt som `PUBLIC_KEY.asc` vid försegling

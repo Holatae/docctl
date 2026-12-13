@@ -13,7 +13,7 @@ import (
 
 func TestGenerateKey(t *testing.T) {
 	dir := t.TempDir()
-	pin := []byte("test-pin-123")
+	pin := []byte("korrekt häst batteri")
 
 	shortFP, err := keys.GenerateKey(dir, "testorg", "Test Signator", "Testroll", "test@example.com", pin, nil)
 	if err != nil {
@@ -59,7 +59,7 @@ func TestGenerateKey(t *testing.T) {
 
 func TestListKeysForOrg(t *testing.T) {
 	dir := t.TempDir()
-	pin := []byte("pin")
+	pin := []byte("korrekt häst batteri")
 
 	fp1, err := keys.GenerateKey(dir, "org1", "Alice", "Roll", "a@b.com", pin, nil)
 	if err != nil {
@@ -87,7 +87,7 @@ func TestListKeysForOrg(t *testing.T) {
 
 func TestListAllKeys(t *testing.T) {
 	dir := t.TempDir()
-	pin := []byte("pin")
+	pin := []byte("korrekt häst batteri")
 
 	for _, org := range []string{"a", "b", "c"} {
 		if _, err := keys.GenerateKey(dir, org, "Namn", "Roll", org+"@test.com", pin, nil); err != nil {
@@ -106,7 +106,7 @@ func TestListAllKeys(t *testing.T) {
 
 func TestLoadAndUnlock_CorrectPin(t *testing.T) {
 	dir := t.TempDir()
-	pin := []byte("rätt-pin")
+	pin := []byte("rätt lösenfras här")
 
 	shortFP, err := keys.GenerateKey(dir, "myorg", "Sven Svensson", "Ordförande", "sven@test.com", pin, nil)
 	if err != nil {
@@ -131,7 +131,7 @@ func TestLoadAndUnlock_CorrectPin(t *testing.T) {
 
 func TestLoadAndUnlock_WrongPin(t *testing.T) {
 	dir := t.TempDir()
-	pin := []byte("rätt-pin")
+	pin := []byte("rätt lösenfras här")
 
 	shortFP, err := keys.GenerateKey(dir, "myorg", "Anna Andersson", "Sekreterare", "anna@test.com", pin, nil)
 	if err != nil {
@@ -147,7 +147,7 @@ func TestLoadAndUnlock_WrongPin(t *testing.T) {
 
 func TestKeyMeta_Fields(t *testing.T) {
 	dir := t.TempDir()
-	pin := []byte("pin")
+	pin := []byte("korrekt häst batteri")
 
 	_, err := keys.GenerateKey(dir, "testorg", "Karl Karlsson", "Kassör", "karl@test.com", pin, nil)
 	if err != nil {
@@ -176,7 +176,7 @@ func TestKeyMeta_Fields(t *testing.T) {
 
 func TestListKeysForOrg_PrefixCollision(t *testing.T) {
 	dir := t.TempDir()
-	pin := []byte("pin")
+	pin := []byte("korrekt häst batteri")
 
 	fp, err := keys.GenerateKey(dir, "Test", "Alice", "Roll", "a@b.com", pin, nil)
 	if err != nil {

@@ -53,7 +53,7 @@ Signeringsnyckeln är antingen en docctl-nyckelfil (--key-file) eller en
 nyckel i gpg (--gpg-key). Med gpg kan befintliga nycklar, smartkort och
 YubiKey användas.
 
-PIN-koden för en nyckelfil frågas efter interaktivt. För automatisering kan
+Lösenfrasen för en nyckelfil frågas efter interaktivt. För automatisering kan
 den i stället läsas från en fil (--pin-file) eller från miljövariabeln ` + pinEnvVar + `.
 
 --zip och --ots går före inställningarna i .tooling/config.yaml.`,
@@ -114,6 +114,9 @@ func sealSigner(cmd *cobra.Command) (seal.Signer, error) {
 	entity, err := keys.LoadAndUnlock(keyFile, pin)
 	if err != nil {
 		return nil, fmt.Errorf("❌ Kunde inte ladda nyckel: %w", err)
+	}
+	if weak, err := keys.HasWeakProtection(keyFile); err == nil && weak {
+		fmt.Fprintf(os.Stderr, "⚠️  Nyckeln skyddas med det äldre, svagare skyddet. Kör 'docctl key protect %s' för att kryptera om den med en lösenfras.\n", seal.NewEntitySigner(entity).Fingerprint())
 	}
 	return seal.NewEntitySigner(entity), nil
 }
@@ -224,6 +227,59 @@ var keyExportCmd = &cobra.Command{
 	},
 }
 
+var keyProtectCmd = &cobra.Command{
+	Use:   "protect <fingeravtryck>",
+	Short: "Krypterar om en egen nyckel med en ny lösenfras och starkare skydd",
+	Long: `Krypterar om en egen privat nyckel med Argon2 och AEAD (RFC 9580) och en ny
+lösenfras på minst ` + fmt.Sprint(keys.MinPassphraseLength) + ` tecken.
+
+Nycklar som skapats med äldre versioner av docctl skyddas av en PIN-kod och
+ett svagare skydd. Om nyckelfilen läcker kan en kort PIN-kod gissas på kort
+tid. Nyckeln och dess fingeravtryck ändras inte, så befintliga signaturer
+och nyckelkontrakt gäller fortfarande.
+
+Obs: GnuPG före version 2.5 kan inte läsa nycklar med det nya skyddet.`,
+	Example: `docctl key protect "B45B 6781 8018 218A C5A6 89EA A15B E32D EB2C 51A0"`,
+	Args:    cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		path, err := app.OwnKeyFile(cwd, args[0])
+		if err != nil {
+			return err
+		}
+		ask := terminalPromptLabel("Nuvarande lösenfras eller PIN-kod")
+		if ask == nil {
+			return fmt.Errorf("❌ 'key protect' måste köras i en terminal")
+		}
+		old, err := ask()
+		if err != nil {
+			return err
+		}
+		newPass, err := terminalPromptLabel("Ny lösenfras")()
+		if err != nil {
+			return err
+		}
+		if err := keys.ValidatePassphrase(string(newPass)); err != nil {
+			return fmt.Errorf("❌ %w", err)
+		}
+		again, err := terminalPromptLabel("Upprepa den nya lösenfrasen")()
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(newPass, again) {
+			return fmt.Errorf("❌ lösenfraserna matchar inte")
+		}
+		if err := keys.Reprotect(path, old, newPass); err != nil {
+			return fmt.Errorf("❌ %w", err)
+		}
+		fmt.Println("✅ Nyckeln är omkrypterad med det nya skyddet.")
+		return nil
+	},
+}
+
 var orgCmd = &cobra.Command{
 	Use:   "org",
 	Short: "Hanterar föreningar",
@@ -283,8 +339,8 @@ var updateTemplatesCmd = &cobra.Command{
 
 func main() {
 	sealCmd.Flags().StringP("key-file", "k", "", "Sökväg till krypterad nyckelfil (.asc)")
-	sealCmd.Flags().String("pin-file", "", "Fil som innehåller PIN-koden (för automatisering, bör ha rättigheterna 600)")
-	sealCmd.Flags().StringP("pin", "p", "", "Föråldrad och osäker: PIN-koden syns i skalhistoriken och processlistan")
+	sealCmd.Flags().String("pin-file", "", "Fil som innehåller lösenfrasen (för automatisering, bör ha rättigheterna 600)")
+	sealCmd.Flags().StringP("pin", "p", "", "Föråldrad och osäker: lösenfrasen syns i skalhistoriken och processlistan")
 	sealCmd.Flags().String("gpg-key", "", "Signera med en nyckel i gpg (fingeravtryck), i stället för --key-file")
 	sealCmd.Flags().String("dir", "", "Försegla en godtycklig mapp i stället för arkivet bredvid en källor-mapp")
 	sealCmd.Flags().Bool("zip", false, "Skapa ett ZIP-arkivpaket (går före config.yaml)")
@@ -307,7 +363,7 @@ func main() {
 	_ = keyImportCmd.MarkFlagRequired("org")
 	keyListCmd.Flags().String("org", "", "Visa bara nycklar för en förening")
 	keyExportCmd.Flags().StringP("output", "o", "", "Fil att spara nyckeln i (standard: skriv till skärmen)")
-	keyCmd.AddCommand(keyImportCmd, keyListCmd, keyExportCmd)
+	keyCmd.AddCommand(keyImportCmd, keyListCmd, keyExportCmd, keyProtectCmd)
 
 	rootCmd.Version = app.Version()
 	rootCmd.AddCommand(buildCmd, sealCmd, verifyCmd, keyCmd, initCmd, orgCmd, updateTemplatesCmd)

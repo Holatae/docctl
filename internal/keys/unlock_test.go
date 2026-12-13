@@ -67,7 +67,7 @@ func expectErr(t *testing.T, err error, want string) {
 }
 
 func TestLoadAndUnlock_UnlocksSigningKey(t *testing.T) {
-	pin := []byte("123456")
+	pin := []byte("korrekt häst batteri")
 	path := generateTestKey(t, pin, nil)
 
 	e, err := LoadAndUnlock(path, pin)
@@ -89,7 +89,7 @@ func TestLoadAndUnlock_UnlocksSigningKey(t *testing.T) {
 }
 
 func TestLoadAndUnlock_ExpiredKey(t *testing.T) {
-	pin := []byte("123456")
+	pin := []byte("korrekt häst batteri")
 	expires := time.Now().Add(24 * time.Hour)
 	path := generateTestKey(t, pin, &expires)
 
@@ -102,7 +102,7 @@ func TestLoadAndUnlock_ExpiredKey(t *testing.T) {
 }
 
 func TestLoadAndUnlock_RevokedKey(t *testing.T) {
-	pin := []byte("123456")
+	pin := []byte("korrekt häst batteri")
 	e, err := openpgp.NewEntity("Test", "Roll", "t@example.com", &packet.Config{Algorithm: packet.PubKeyAlgoEdDSA})
 	if err != nil {
 		t.Fatal(err)
@@ -123,7 +123,7 @@ func TestLoadAndUnlock_RevokedKey(t *testing.T) {
 }
 
 func TestLoadAndUnlock_PublicKeyOnly(t *testing.T) {
-	pin := []byte("123456")
+	pin := []byte("korrekt häst batteri")
 	e := readEntity(t, generateTestKey(t, pin, nil))
 
 	path := filepath.Join(t.TempDir(), "public.asc")
@@ -140,12 +140,12 @@ func TestLoadAndUnlock_NotAKey(t *testing.T) {
 	if err := os.WriteFile(path, []byte("inte en nyckel"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := LoadAndUnlock(path, []byte("123456"))
+	_, err := LoadAndUnlock(path, []byte("korrekt häst batteri"))
 	expectErr(t, err, "ingen giltig OpenPGP-nyckel")
 }
 
-func TestLoadAndUnlock_WrongPinMessage(t *testing.T) {
-	path := generateTestKey(t, []byte("123456"), nil)
+func TestLoadAndUnlock_WrongPassphraseMessage(t *testing.T) {
+	path := generateTestKey(t, []byte("korrekt häst batteri"), nil)
 	_, err := LoadAndUnlock(path, []byte("654321"))
-	expectErr(t, err, "fel PIN-kod")
+	expectErr(t, err, "fel lösenfras")
 }

@@ -23,7 +23,7 @@ func TestFormatFingerprint(t *testing.T) {
 
 func TestKeyMeta_FullFingerprint(t *testing.T) {
 	dir := t.TempDir()
-	shortFP, err := keys.GenerateKey(dir, "org", "Namn", "Roll", "n@test.com", []byte("pin"), nil)
+	shortFP, err := keys.GenerateKey(dir, "org", "Namn", "Roll", "n@test.com", []byte("korrekt häst batteri"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
