@@ -164,11 +164,13 @@ docctl verify 2025-05-05_Arkivpaket.zip --keyring foreningens-nycklar.asc`,
 		keyring, _ := cmd.Flags().GetString("keyring")
 		noOTS, _ := cmd.Flags().GetBool("no-ots")
 		strict, _ := cmd.Flags().GetBool("strict")
+		noZIPLimits, _ := cmd.Flags().GetBool("no-zip-limits")
 		return app.DoVerify(args[0], app.VerifyOptions{
 			Fingerprints: fps,
 			KeyringPath:  keyring,
 			OTS:          !noOTS,
 			Strict:       strict,
+			NoZIPLimits:  noZIPLimits,
 		}, os.Stdout)
 	},
 }
@@ -441,6 +443,7 @@ func main() {
 	verifyCmd.Flags().StringArray("fingerprint", nil, "Betrott fullständigt fingeravtryck (kan anges flera gånger)")
 	verifyCmd.Flags().String("keyring", "", "Fil med betrodda publika nycklar att verifiera mot i stället för arkivets PUBLIC_KEY.asc")
 	verifyCmd.Flags().Bool("no-ots", false, "Hoppa över kontrollen av OpenTimestamps-stämpeln")
+	verifyCmd.Flags().Bool("no-zip-limits", false, "Stäng av säkerhetsgränserna för ZIP-arkiv (antal filer, storlek, komprimeringsgrad). Bara för arkiv från en källa du litar på")
 	verifyCmd.Flags().Bool("strict", false, "Ge exit-kod 1 om resultatet inte kan fastställas, t.ex. utan betrodd nyckel")
 
 	keyImportCmd.Flags().String("org", "", "Föreningen (kortnamn) som nyckeln hör till")

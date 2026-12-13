@@ -245,7 +245,11 @@ docctl verify Arkivpaket.zip --keyring betrodda-nycklar.asc
    `ots` ofta behöver en Bitcoin-nod eller väntar på bekräftelse.
 
 Ett ZIP-arkiv verifieras utan att packas upp. Poster med osäkra namn (`..`,
-absoluta sökvägar, `\`) underkänner arkivet.
+absoluta sökvägar, `\`) underkänner arkivet. Innan något packas upp
+kontrolleras ZIP-katalogen mot säkerhetsgränser (`seal.DefaultZIPLimits`:
+högst 10 000 poster, 8 GiB okomprimerat och 200 gångers komprimering för
+poster över 1 MiB), så att en zip-bomb inte kan få verifieringen att arbeta
+länge. Överskrids en gräns verifieras arkivet inte alls.
 
 #### Resultat med tre utfall
 

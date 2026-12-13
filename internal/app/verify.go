@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +21,9 @@ type VerifyOptions struct {
 	KeyringPath string
 	// OTS kontrollerar OpenTimestamps-stämpeln om ots finns.
 	OTS bool
+	// NoZIPLimits stänger av säkerhetsgränserna för ZIP-arkiv
+	// (seal.ZIPLimits). Bara för arkiv från en källa man litar på.
+	NoZIPLimits bool
 	// Strict kräver att resultatet är godkänt. Utan Strict godtas ett
 	// oförändrat och korrekt signerat arkiv även när signeraren inte är
 	// kontrollerad mot en betrodd källa.
@@ -56,7 +60,14 @@ func DoVerify(path string, opts VerifyOptions, w io.Writer) error {
 		sopts.Keyring = kr
 	}
 
+	if opts.NoZIPLimits {
+		sopts.ZIPLimits = seal.ZIPLimits{MaxEntries: math.MaxInt, MaxTotalSize: math.MaxUint64, MaxRatio: math.MaxUint64}
+	}
+
 	report, err := seal.Verify(target, sopts)
+	if errors.Is(err, seal.ErrZIPLimit) {
+		return fmt.Errorf("❌ %w. Packa upp arkivet och verifiera mappen, eller kör med --no-zip-limits om du litar på källan", err)
+	}
 	if err != nil {
 		return fmt.Errorf("❌ %w", err)
 	}

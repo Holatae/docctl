@@ -1,6 +1,7 @@
 package app
 
 import (
+	"archive/zip"
 	"bytes"
 	"errors"
 	"os"
@@ -136,5 +137,30 @@ func TestFormatFingerprint(t *testing.T) {
 	want := "B45B 6781 8018 218A C5A6  89EA A15B E32D EB2C 51A0"
 	if got != want {
 		t.Errorf("FormatFingerprint = %q, förväntade %q", got, want)
+	}
+}
+
+func TestDoVerifyZIPLimitHint(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bomb.zip")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	w, _ := zw.Create("nollor.bin")
+	_, _ = w.Write(bytes.Repeat([]byte{0}, 4<<20))
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+
+	var out bytes.Buffer
+	err = DoVerify(path, VerifyOptions{}, &out)
+	if err == nil || !strings.Contains(err.Error(), "--no-zip-limits") {
+		t.Fatalf("förväntade en hänvisning till --no-zip-limits, fick %v", err)
+	}
+	err = DoVerify(path, VerifyOptions{NoZIPLimits: true}, &out)
+	if err == nil || strings.Contains(err.Error(), "säkerhetsgräns") {
+		t.Fatalf("gränserna stängdes inte av: %v", err)
 	}
 }

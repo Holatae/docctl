@@ -42,6 +42,9 @@ type VerifyOptions struct {
 	OTS bool
 	// Now är verifieringstiden. nil betyder time.Now.
 	Now func() time.Time
+	// ZIPLimits begränsar vad VerifyZIP godtar. Nollvärden betyder
+	// standardgränserna (DefaultZIPLimits).
+	ZIPLimits ZIPLimits
 }
 
 // TimestampStatus beskriver OpenTimestamps-beviset.
@@ -200,6 +203,10 @@ func VerifyZIP(zipPath string, opts VerifyOptions) (*Report, error) {
 		return nil, fmt.Errorf("kunde inte öppna ZIP-arkivet: %w", err)
 	}
 	defer func() { _ = zr.Close() }()
+
+	if err := checkZIPLimits(&zr.Reader, opts.ZIPLimits.withDefaults()); err != nil {
+		return nil, err
+	}
 
 	r := &Report{Source: zipPath}
 	// zip.Reader som fs.FS visar inte poster med osäkra namn, så de
