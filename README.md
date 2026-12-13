@@ -273,6 +273,9 @@ Signeringsnycklar genereras och hanteras via TUI:
 
 **Inställningar → Nyckelhantering → Skapa ny signeringsnyckel**
 
+- Nyckelns identitet består av namn och en valfri etikett. E-post är valfri och
+  bör normalt lämnas tom: identiteten följer med varje arkiv som signeras och
+  kan aldrig tas bort därifrån
 - Nycklar är Ed25519-nycklar krypterade med en lösenfras på minst 12 tecken,
   med Argon2 och AEAD (RFC 9580). GnuPG före version 2.5 kan inte läsa
   sådana nyckelfiler direkt

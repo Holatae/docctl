@@ -1,12 +1,15 @@
 package keys_test
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Holatae/docctl/internal/keys"
 
+	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/ProtonMail/go-crypto/openpgp/armor"
 	"github.com/ProtonMail/go-crypto/openpgp/packet"
 )
@@ -192,5 +195,41 @@ func TestListKeysForOrg_PrefixCollision(t *testing.T) {
 	}
 	if len(metas) != 1 || metas[0].ShortFP != fp {
 		t.Fatalf("förväntade bara nyckeln för Test, fick %+v", metas)
+	}
+}
+
+// TestGenerateKeyWithoutEmail kontrollerar att en nyckel kan skapas utan
+// e-post, så att ingen e-postadress följer med de arkiv den signerar.
+func TestGenerateKeyWithoutEmail(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct{ label, wantUID string }{
+		{"Primär 2026", "Anna Andersson (Primär 2026)"},
+		{"", "Anna Andersson"},
+	} {
+		org := "org" + strings.ReplaceAll(tc.label, " ", "")
+		if _, err := keys.GenerateKey(dir, org, "Anna Andersson", tc.label, "", []byte("korrekt häst batteri"), nil); err != nil {
+			t.Fatal(err)
+		}
+		metas, err := keys.ListKeysForOrg(dir, org)
+		if err != nil || len(metas) != 1 {
+			t.Fatalf("ListKeysForOrg: %v %v", metas, err)
+		}
+		m := metas[0]
+		if m.Email != "" || m.Name != "Anna Andersson" || m.Label != tc.label {
+			t.Errorf("fel metadata: %+v", m)
+		}
+		pub, err := keys.PublicKeyArmored(m.FilePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		el, err := openpgp.ReadArmoredKeyRing(bytes.NewReader(pub))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for uid := range el[0].Identities {
+			if uid != tc.wantUID {
+				t.Errorf("användar-ID = %q, vill ha %q", uid, tc.wantUID)
+			}
+		}
 	}
 }

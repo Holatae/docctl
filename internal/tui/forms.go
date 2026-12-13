@@ -154,9 +154,12 @@ func createGenerateKeyForm(orgs map[string]app.Association) *huh.Form {
 	return huh.NewForm(
 		huh.NewGroup(
 			huh.NewSelect[string]().Key("org").Title("Förening").Options(orgOptions...),
-			huh.NewInput().Title("Ditt namn:").Key("name").Placeholder("Victor Andersson"),
+			huh.NewInput().Title("Ditt namn:").Key("name").Placeholder("Victor Andersson").
+				Description("Följer med varje arkiv du signerar, så att mottagaren ser vem som har signerat.").
+				Validate(notEmpty("Namnet")),
 			huh.NewInput().Title("Etikett (t.ex. Primär 2025):").Key("label").Placeholder("Primär 2025"),
-			huh.NewInput().Title("E-post för nyckelidentitet:").Key("email").Placeholder("victor@example.com"),
+			huh.NewInput().Title("E-post (valfritt):").Key("email").
+				Description("Lämna helst tomt. Allt i nyckelns identitet följer med varje arkiv du signerar och kan aldrig tas bort därifrån."),
 			huh.NewSelect[string]().Key("expiry").Title("Giltighetstid").Options(
 				huh.NewOption("1 år (rekommenderas)", "1y"),
 				huh.NewOption("2 år", "2y"),

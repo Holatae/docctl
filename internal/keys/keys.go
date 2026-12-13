@@ -84,6 +84,9 @@ func shortFingerprint(fp []byte) string {
 
 // GenerateKey skapar en ny Ed25519-nyckel för orgID, skyddad med
 // passphrase (se protectionConfig), och ett återkallningscertifikat bredvid.
+// Användar-ID:t blir "name (label) <email>", där label och email kan vara
+// tomma. Användar-ID:t följer med varje arkiv som signeras och kan inte
+// raderas därifrån, så email bör normalt vara tom.
 func GenerateKey(storeDir, orgID, name, label, email string, passphrase []byte, expiresAt *time.Time) (shortFP string, err error) {
 	if err := ValidatePassphrase(string(passphrase)); err != nil {
 		return "", err

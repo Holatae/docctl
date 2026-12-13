@@ -133,3 +133,23 @@ func TestKeyContractUsesFullFingerprint(t *testing.T) {
 	}
 	t.Fatal("kontraktet saknar fältet fingeravtryck")
 }
+
+func TestKeyContractWithoutEmail(t *testing.T) {
+	for _, tc := range []struct{ email, want string }{
+		{"", "–"},
+		{"anna@example.org", "anna@example.org"},
+	} {
+		found := false
+		for _, in := range keyContractInputs(keys.KeyMeta{Email: tc.email}, "F", "1", "") {
+			if in.key == "email" {
+				found = true
+				if in.value != tc.want {
+					t.Errorf("email %q gav %q, vill ha %q", tc.email, in.value, tc.want)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("kontraktet saknar fältet email")
+		}
+	}
+}
