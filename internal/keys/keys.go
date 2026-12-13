@@ -31,7 +31,28 @@ type KeyMeta struct {
 	FilePath  string
 }
 
-func KeysDir(projectRoot string) string {
+// EnvKeysDir är miljövariabeln som kan ange en annan plats för
+// nyckelförrådet, t.ex. ett krypterat USB-minne.
+const EnvKeysDir = "DOCCTL_KEYS_DIR"
+
+// DefaultDir returnerar nyckelförrådet: $DOCCTL_KEYS_DIR om den är satt,
+// annars docctl/keys i användarens konfigurationskatalog
+// (~/.config/docctl/keys på Linux). Förrådet ligger utanför arbetsytan, så
+// att privata nycklar inte följer med när arbetsytan synkas eller delas.
+func DefaultDir() (string, error) {
+	if dir := os.Getenv(EnvKeysDir); dir != "" {
+		return filepath.Abs(dir)
+	}
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", fmt.Errorf("hittar ingen konfigurationskatalog för nyckelförrådet, ange %s: %w", EnvKeysDir, err)
+	}
+	return filepath.Join(base, "docctl", "keys"), nil
+}
+
+// LegacyDir är nyckelförrådets plats i arbetsytan före version 2026-12.
+// Nycklar där flyttas med MigrateLegacy.
+func LegacyDir(projectRoot string) string {
 	return filepath.Join(projectRoot, ".keys")
 }
 
@@ -63,7 +84,7 @@ func shortFingerprint(fp []byte) string {
 
 // GenerateKey skapar en ny Ed25519-nyckel för orgID, skyddad med
 // passphrase (se protectionConfig), och ett återkallningscertifikat bredvid.
-func GenerateKey(projectRoot, orgID, name, label, email string, passphrase []byte, expiresAt *time.Time) (shortFP string, err error) {
+func GenerateKey(storeDir, orgID, name, label, email string, passphrase []byte, expiresAt *time.Time) (shortFP string, err error) {
 	if err := ValidatePassphrase(string(passphrase)); err != nil {
 		return "", err
 	}
@@ -80,7 +101,7 @@ func GenerateKey(projectRoot, orgID, name, label, email string, passphrase []byt
 	fp := entity.PrimaryKey.Fingerprint
 	shortFP = shortFingerprint(fp)
 
-	keysDir := KeysDir(projectRoot)
+	keysDir := storeDir
 	if err := os.MkdirAll(keysDir, 0700); err != nil {
 		return "", fmt.Errorf("kunde inte skapa nyckelkatalog: %w", err)
 	}
@@ -148,8 +169,9 @@ func GenerateKey(projectRoot, orgID, name, label, email string, passphrase []byt
 	return shortFP, nil
 }
 
-func ListKeysForOrg(projectRoot, orgID string) ([]KeyMeta, error) {
-	keysDir := KeysDir(projectRoot)
+// ListKeysForOrg returnerar de egna nycklarna för orgID i storeDir.
+func ListKeysForOrg(storeDir, orgID string) ([]KeyMeta, error) {
+	keysDir := storeDir
 	pattern := filepath.Join(keysDir, orgID+"_*.asc")
 	matches, err := filepath.Glob(pattern)
 	if err != nil {
@@ -172,8 +194,9 @@ func ListKeysForOrg(projectRoot, orgID string) ([]KeyMeta, error) {
 	return result, nil
 }
 
-func ListAllKeys(projectRoot string) ([]KeyMeta, error) {
-	keysDir := KeysDir(projectRoot)
+// ListAllKeys returnerar alla egna nycklar i storeDir.
+func ListAllKeys(storeDir string) ([]KeyMeta, error) {
+	keysDir := storeDir
 	pattern := filepath.Join(keysDir, "*.asc")
 	matches, err := filepath.Glob(pattern)
 	if err != nil {

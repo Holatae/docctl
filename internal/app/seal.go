@@ -11,8 +11,10 @@ import (
 	"github.com/Holatae/docctl/pkg/seal"
 )
 
-// findProjRoot letar uppåt från start efter en mapp som innehåller .tooling.
+// FindProjRoot letar uppåt från start efter en mapp som innehåller .tooling.
 // Returnerar "" om ingen hittas.
+func FindProjRoot(start string) string { return findProjRoot(start) }
+
 func findProjRoot(start string) string {
 	curr := start
 	for {

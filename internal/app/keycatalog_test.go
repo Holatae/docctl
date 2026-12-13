@@ -35,9 +35,10 @@ func generatePublicKeyFile(t *testing.T, name string) (string, keys.KeyMeta) {
 
 func TestImportSignerKey(t *testing.T) {
 	root, org := setupTestOrg(t)
+	store := t.TempDir()
 	path, src := generatePublicKeyFile(t, "Bertil Justerare")
 
-	meta, err := ImportSignerKey(root, org, path)
+	meta, err := ImportSignerKey(root, store, org, path)
 	if err != nil {
 		t.Fatalf("ImportSignerKey: %v", err)
 	}
@@ -46,7 +47,7 @@ func TestImportSignerKey(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err := ListSignerKeys(root, org, &out); err != nil {
+	if err := ListSignerKeys(root, store, org, &out); err != nil {
 		t.Fatalf("ListSignerKeys: %v", err)
 	}
 	for _, want := range []string{"Bertil Justerare", "importerad", keys.FormatFingerprint(src.Fingerprint)} {
@@ -58,19 +59,20 @@ func TestImportSignerKey(t *testing.T) {
 
 func TestImportSignerKey_UnknownOrg(t *testing.T) {
 	root, _ := setupTestOrg(t)
+	store := t.TempDir()
 	path, _ := generatePublicKeyFile(t, "Bertil")
 
-	if _, err := ImportSignerKey(root, "Okand", path); err == nil || !strings.Contains(err.Error(), "finns inte") {
+	if _, err := ImportSignerKey(root, store, "Okand", path); err == nil || !strings.Contains(err.Error(), "finns inte") {
 		t.Fatalf("förväntade fel om okänd förening, fick %v", err)
 	}
-	if _, err := ImportSignerKey(root, "ogiltig/id", path); err == nil {
+	if _, err := ImportSignerKey(root, store, "ogiltig/id", path); err == nil {
 		t.Fatal("ogiltigt org-ID godtogs")
 	}
 }
 
 func TestImportSignerKey_OutsideWorkspace(t *testing.T) {
 	path, _ := generatePublicKeyFile(t, "Bertil")
-	_, err := ImportSignerKey(t.TempDir(), "TestOrg", path)
+	_, err := ImportSignerKey(t.TempDir(), t.TempDir(), "TestOrg", path)
 	if err == nil || !strings.Contains(err.Error(), "docctl init") {
 		t.Fatalf("förväntade fel om saknat arbetsutrymme, fick %v", err)
 	}
@@ -78,8 +80,9 @@ func TestImportSignerKey_OutsideWorkspace(t *testing.T) {
 
 func TestListSignerKeys_Empty(t *testing.T) {
 	root, org := setupTestOrg(t)
+	store := t.TempDir()
 	var out bytes.Buffer
-	if err := ListSignerKeys(root, org, &out); err != nil {
+	if err := ListSignerKeys(root, store, org, &out); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "Inga nycklar") {
@@ -88,18 +91,19 @@ func TestListSignerKeys_Empty(t *testing.T) {
 }
 
 func TestExportOwnPublicKey(t *testing.T) {
-	root, org := setupTestOrg(t)
-	if _, err := keys.GenerateKey(root, org, "Anna Ordförande", "Ordförande", "anna@example.com", []byte("korrekt häst batteri"), nil); err != nil {
+	_, org := setupTestOrg(t)
+	store := t.TempDir()
+	if _, err := keys.GenerateKey(store, org, "Anna Ordförande", "Ordförande", "anna@example.com", []byte("korrekt häst batteri"), nil); err != nil {
 		t.Fatal(err)
 	}
-	list, err := keys.ListSignerKeys(root, org)
+	list, err := keys.ListSignerKeys(store, org)
 	if err != nil || len(list) != 1 {
 		t.Fatalf("kunde inte lista nyckeln: %v", err)
 	}
 	own := list[0]
 
 	var out bytes.Buffer
-	if err := ExportOwnPublicKey(root, keys.FormatFingerprint(own.Fingerprint), &out); err != nil {
+	if err := ExportOwnPublicKey(store, keys.FormatFingerprint(own.Fingerprint), &out); err != nil {
 		t.Fatalf("ExportOwnPublicKey: %v", err)
 	}
 	if !strings.Contains(out.String(), "BEGIN PGP PUBLIC KEY BLOCK") || strings.Contains(out.String(), "PRIVATE") {
@@ -112,7 +116,7 @@ func TestExportOwnPublicKey(t *testing.T) {
 	if err := os.WriteFile(path, out.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	meta, err := ImportSignerKey(other, otherOrg, path)
+	meta, err := ImportSignerKey(other, t.TempDir(), otherOrg, path)
 	if err != nil {
 		t.Fatalf("exporten kunde inte importeras: %v", err)
 	}
@@ -123,22 +127,54 @@ func TestExportOwnPublicKey(t *testing.T) {
 
 func TestExportOwnPublicKey_RejectsImportedAndUnknown(t *testing.T) {
 	root, org := setupTestOrg(t)
+	store := t.TempDir()
 	path, src := generatePublicKeyFile(t, "Bertil")
-	if _, err := ImportSignerKey(root, org, path); err != nil {
+	if _, err := ImportSignerKey(root, store, org, path); err != nil {
 		t.Fatal(err)
 	}
 
 	var out bytes.Buffer
-	if err := ExportOwnPublicKey(root, src.Fingerprint, &out); err == nil || !strings.Contains(err.Error(), "importerad") {
+	if err := ExportOwnPublicKey(store, src.Fingerprint, &out); err == nil || !strings.Contains(err.Error(), "importerad") {
 		t.Fatalf("förväntade fel om importerad nyckel, fick %v", err)
 	}
-	if err := ExportOwnPublicKey(root, strings.Repeat("A", 40), &out); err == nil || !strings.Contains(err.Error(), "hittar ingen") {
+	if err := ExportOwnPublicKey(store, strings.Repeat("A", 40), &out); err == nil || !strings.Contains(err.Error(), "hittar ingen") {
 		t.Fatalf("förväntade fel om okänd nyckel, fick %v", err)
 	}
-	if err := ExportOwnPublicKey(root, src.ShortFP, &out); err == nil {
+	if err := ExportOwnPublicKey(store, src.ShortFP, &out); err == nil {
 		t.Fatal("kort fingeravtryck godtogs")
 	}
 	if out.Len() != 0 {
 		t.Error("något skrevs ut trots fel")
+	}
+}
+
+func TestMigrateKeysAndHint(t *testing.T) {
+	root, org := setupTestOrg(t)
+	legacy := keys.LegacyDir(root)
+	if _, err := keys.GenerateKey(legacy, org, "Anna", "", "", []byte("korrekt häst batteri"), nil); err != nil {
+		t.Fatal(err)
+	}
+	store := filepath.Join(t.TempDir(), "keys")
+
+	hint := LegacyKeysHint(root, store)
+	if !strings.Contains(hint, "docctl key migrate") || !strings.Contains(hint, store) {
+		t.Fatalf("oväntad uppmaning: %q", hint)
+	}
+	var out bytes.Buffer
+	if err := MigrateKeys(root, store, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Flyttade 2 filer") {
+		t.Errorf("oväntad utskrift:\n%s", out.String())
+	}
+	list, err := keys.ListKeysForOrg(store, org)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("nyckeln finns inte i förrådet: %v %v", list, err)
+	}
+	if LegacyKeysHint(root, store) != "" {
+		t.Error("uppmaningen visas fortfarande efter flytten")
+	}
+	if LegacyKeysHint("", store) != "" {
+		t.Error("uppmaning utan arbetsyta")
 	}
 }

@@ -18,7 +18,8 @@ import (
 const maxPublicKeySize = 1 << 20
 
 // SignerKey är en nyckel som kan väljas som signerare: antingen en egen
-// nyckel (privat nyckel finns i .keys/) eller en importerad publik nyckel.
+// nyckel (privat nyckel finns i nyckelförrådet) eller en importerad publik
+// nyckel.
 type SignerKey struct {
 	KeyMeta
 	// Own är sant om den privata nyckeln finns lokalt, så att man själv
@@ -26,20 +27,21 @@ type SignerKey struct {
 	Own bool
 }
 
-// PublicKeysDir är katalogen med importerade publika nycklar. Den ligger
-// under .keys/ och kommer därför aldrig med i git.
-func PublicKeysDir(projectRoot string) string {
-	return filepath.Join(KeysDir(projectRoot), "publika")
+// PublicKeysDir är katalogen med importerade publika nycklar i
+// nyckelförrådet storeDir.
+func PublicKeysDir(storeDir string) string {
+	return filepath.Join(storeDir, "publika")
 }
 
 // ImportPublicKey läser en publik nyckel från path och sparar den i den
-// lokala katalogen för föreningen orgID, som .keys/publika/{orgID}_{FP}.asc.
+// lokala katalogen för föreningen orgID, som publika/{orgID}_{FP}.asc i
+// nyckelförrådet storeDir.
 // Finns nyckeln redan ersätts den, så att t.ex. ett förlängt utgångsdatum
 // kommer med.
 //
 // Filen avvisas om den innehåller en privat nyckel, fler än en nyckel, eller
 // en nyckel som är återkallad, har gått ut eller inte kan signera.
-func ImportPublicKey(projectRoot, orgID, path string) (KeyMeta, error) {
+func ImportPublicKey(storeDir, orgID, path string) (KeyMeta, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		return KeyMeta{}, fmt.Errorf("kunde inte läsa nyckelfilen: %w", err)
@@ -51,10 +53,10 @@ func ImportPublicKey(projectRoot, orgID, path string) (KeyMeta, error) {
 	if err != nil {
 		return KeyMeta{}, fmt.Errorf("kunde inte läsa nyckelfilen: %w", err)
 	}
-	return importPublicKeyAt(projectRoot, orgID, data, time.Now())
+	return importPublicKeyAt(storeDir, orgID, data, time.Now())
 }
 
-func importPublicKeyAt(projectRoot, orgID string, data []byte, now time.Time) (KeyMeta, error) {
+func importPublicKeyAt(storeDir, orgID string, data []byte, now time.Time) (KeyMeta, error) {
 	if err := checkOrgID(orgID); err != nil {
 		return KeyMeta{}, err
 	}
@@ -79,7 +81,7 @@ func importPublicKeyAt(projectRoot, orgID string, data []byte, now time.Time) (K
 		return KeyMeta{}, err
 	}
 
-	dir := PublicKeysDir(projectRoot)
+	dir := PublicKeysDir(storeDir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return KeyMeta{}, fmt.Errorf("kunde inte skapa katalogen för publika nycklar: %w", err)
 	}
@@ -96,12 +98,12 @@ func importPublicKeyAt(projectRoot, orgID string, data []byte, now time.Time) (K
 // orgID betyder alla föreningar.
 //
 // Egna nycklar kommer först, därefter sorteras listan på namn.
-func ListSignerKeys(projectRoot, orgID string) ([]SignerKey, error) {
-	own, err := listKeyFiles(KeysDir(projectRoot), orgID)
+func ListSignerKeys(storeDir, orgID string) ([]SignerKey, error) {
+	own, err := listKeyFiles(storeDir, orgID)
 	if err != nil {
 		return nil, err
 	}
-	imported, err := listKeyFiles(PublicKeysDir(projectRoot), orgID)
+	imported, err := listKeyFiles(PublicKeysDir(storeDir), orgID)
 	if err != nil {
 		return nil, err
 	}
@@ -139,12 +141,12 @@ func ListSignerKeys(projectRoot, orgID string) ([]SignerKey, error) {
 // FindSignerKey letar upp en nyckel för föreningen orgID utifrån hela
 // fingeravtrycket. Mellanslag och gemener i fingerprint godtas, men korta
 // nyckel-ID:n gör det inte, eftersom de kan förfalskas.
-func FindSignerKey(projectRoot, orgID, fingerprint string) (SignerKey, error) {
+func FindSignerKey(storeDir, orgID, fingerprint string) (SignerKey, error) {
 	fp, err := NormalizeFingerprint(fingerprint)
 	if err != nil {
 		return SignerKey{}, err
 	}
-	all, err := ListSignerKeys(projectRoot, orgID)
+	all, err := ListSignerKeys(storeDir, orgID)
 	if err != nil {
 		return SignerKey{}, err
 	}

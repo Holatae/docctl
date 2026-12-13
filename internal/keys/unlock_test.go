@@ -20,7 +20,7 @@ func generateTestKey(t *testing.T, pin []byte, expiresAt *time.Time) string {
 	if err != nil {
 		t.Fatalf("GenerateKey: %v", err)
 	}
-	return filepath.Join(dir, ".keys", "org_"+fp+".asc")
+	return filepath.Join(dir, "org_"+fp+".asc")
 }
 
 func writeArmored(t *testing.T, path, blockType string, serialize func(w io.Writer) error) {

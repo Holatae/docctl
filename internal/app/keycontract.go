@@ -68,8 +68,9 @@ func keyContractInputs(meta keys.KeyMeta, orgName, orgNumber, keyDirURL string) 
 }
 
 // GenerateKeyContract skapar ett PDF-nyckelkontrakt för den angivna nyckeln.
-// Kontraktet sparas till .keys/{OrgID}_{FP}_kontrakt.pdf och sökvägen returneras.
-func GenerateKeyContract(projectRoot string, meta keys.KeyMeta, orgName, orgNumber, keyDirURL string) (string, error) {
+// Kontraktet sparas som {OrgID}_{FP}_kontrakt.pdf i nyckelförrådet storeDir och
+// sökvägen returneras. Mallen hämtas från arbetsytan projectRoot.
+func GenerateKeyContract(projectRoot, storeDir string, meta keys.KeyMeta, orgName, orgNumber, keyDirURL string) (string, error) {
 	templateData, err := assets.Files.ReadFile("embeds/modul_nyckelkontrakt.typ")
 	if err != nil {
 		return "", fmt.Errorf("kunde inte läsa kontraktsmall: %w", err)
@@ -94,7 +95,10 @@ func GenerateKeyContract(projectRoot string, meta keys.KeyMeta, orgName, orgNumb
 		return "", fmt.Errorf("kunde inte skriva tillfällig kontraktsfil: %w", err)
 	}
 
-	outputPath := filepath.Join(projectRoot, ".keys",
+	if err := os.MkdirAll(storeDir, 0o700); err != nil {
+		return "", fmt.Errorf("kunde inte skapa nyckelförrådet: %w", err)
+	}
+	outputPath := filepath.Join(storeDir,
 		fmt.Sprintf("%s_%s_kontrakt.pdf", meta.OrgID, meta.ShortFP))
 
 	args := []string{"compile"}

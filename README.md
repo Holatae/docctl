@@ -233,11 +233,6 @@ Används för t.ex. avtal, motioner och propositioner. Samma frontmatter-format 
 │       ├── modul_protokoll.typ
 │       └── modul_styrdokument.typ
 │
-├── .keys/                       # Signeringsnycklar (aldrig i git)
-│   ├── {OrgID}_{FP}.asc         # Egna privata nycklar
-│   └── publika/
-│       └── {OrgID}_{FP}.asc     # Andras importerade publika nycklar
-│
 ├── {OrgID}/
 │   ├── mallar/
 │   │   └── {OrgID}.typ          # Organisationsspecifik mall (anpassningsbar)
@@ -284,15 +279,23 @@ Signeringsnycklar genereras och hanteras via TUI:
 - Nycklar från äldre versioner skyddas av en PIN-kod och ett svagare skydd.
   `docctl key protect <fingeravtryck>` krypterar om dem med en ny lösenfras.
   Fingeravtrycket ändras inte
-- Lagras som ASCII-armored PGP-filer i `.keys/`
-- `.keys/`-mappen är undantagen från git via `.gitignore`
+- Lagras som ASCII-armored PGP-filer i nyckelförrådet **utanför arbetsytan**,
+  så att de inte följer med när arbetsytan synkas med en molntjänst, kopieras
+  eller läggs i git. Förrådet ligger i `~/.config/docctl/keys` på Linux,
+  `~/Library/Application Support/docctl/keys` på macOS och
+  `%AppData%\docctl\keys` på Windows. `docctl key dir` visar var, och
+  miljövariabeln `DOCCTL_KEYS_DIR` anger en annan plats, t.ex. ett krypterat
+  USB-minne
+- Äldre versioner sparade nycklarna i arbetsytans `.keys/`. `docctl key migrate`
+  flyttar dem (TUI:t frågar vid start). Filer som redan finns i förrådet skrivs
+  aldrig över
 - Publika nyckeln exporteras automatiskt som `PUBLIC_KEY.asc` vid försegling
 
 ### Andras publika nycklar
 
 För att flera personer ska kunna signera samma dokument behöver den som
-förbereder signeringen de andras publika nycklar. De sparas lokalt i
-`.keys/publika/` och kommer aldrig med i git.
+förbereder signeringen de andras publika nycklar. De sparas i
+nyckelförrådets `publika/`.
 
 ```bash
 # Hos den som ska signera: exportera den publika nyckeln och skicka filen
