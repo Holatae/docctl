@@ -57,7 +57,7 @@ Lösenfrasen för en nyckelfil frågas efter interaktivt. För automatisering ka
 den i stället läsas från en fil (--pin-file) eller från miljövariabeln ` + pinEnvVar + `.
 
 --zip och --ots går före inställningarna i .tooling/config.yaml.`,
-	Example: `docctl seal MIFF/Årsakter/2025/styrelsen/2025-05-05/källor -k .keys/MIFF_ABCD1234.asc
+	Example: `docctl seal MIFF/Årsakter/2025/styrelsen/2025-05-05/källor -k ~/.config/docctl/keys/MIFF_ABCD1234.asc
 docctl seal --dir ./leverans --gpg-key 0123456789ABCDEF0123456789ABCDEF01234567 --zip --ots`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -85,6 +85,19 @@ docctl seal --dir ./leverans --gpg-key 0123456789ABCDEF0123456789ABCDEF01234567 
 		}
 		return app.DoSeal(args[0], signer, opts)
 	},
+}
+
+// keyStore returnerar nyckelförrådet och påminner om att flytta nycklarna
+// om arbetsytan cwd har nycklar på den gamla platsen.
+func keyStore(cwd string) (string, error) {
+	dir, err := keys.DefaultDir()
+	if err != nil {
+		return "", err
+	}
+	if hint := app.LegacyKeysHint(app.FindProjRoot(cwd), dir); hint != "" {
+		fmt.Fprintln(os.Stderr, hint)
+	}
+	return dir, nil
 }
 
 // sealSigner skapar signeraren utifrån --gpg-key eller --key-file.
@@ -157,8 +170,8 @@ var keyCmd = &cobra.Command{
 För att flera personer ska kunna signera samma dokument behöver den som
 förbereder signeringen de andras publika nycklar. Varje person exporterar sin
 publika nyckel med 'docctl key export' och skickar den. Mottagaren importerar
-den med 'docctl key import'. Nycklarna sparas i .keys/publika/ och kommer
-aldrig med i git.`,
+den med 'docctl key import'. Nycklarna sparas i nyckelförrådet utanför
+arbetsytan ('docctl key dir' visar var).`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return cmd.Help()
@@ -176,7 +189,11 @@ var keyImportCmd = &cobra.Command{
 			return err
 		}
 		org, _ := cmd.Flags().GetString("org")
-		meta, err := app.ImportSignerKey(cwd, org, args[0])
+		store, err := keyStore(cwd)
+		if err != nil {
+			return err
+		}
+		meta, err := app.ImportSignerKey(cwd, store, org, args[0])
 		if err != nil {
 			return err
 		}
@@ -197,7 +214,11 @@ var keyListCmd = &cobra.Command{
 			return err
 		}
 		org, _ := cmd.Flags().GetString("org")
-		return app.ListSignerKeys(cwd, org, os.Stdout)
+		store, err := keyStore(cwd)
+		if err != nil {
+			return err
+		}
+		return app.ListSignerKeys(cwd, store, org, os.Stdout)
 	},
 }
 
@@ -212,11 +233,15 @@ var keyExportCmd = &cobra.Command{
 			return err
 		}
 		output, _ := cmd.Flags().GetString("output")
+		store, err := keyStore(cwd)
+		if err != nil {
+			return err
+		}
 		if output == "" {
-			return app.ExportOwnPublicKey(cwd, args[0], os.Stdout)
+			return app.ExportOwnPublicKey(store, args[0], os.Stdout)
 		}
 		var buf bytes.Buffer
-		if err := app.ExportOwnPublicKey(cwd, args[0], &buf); err != nil {
+		if err := app.ExportOwnPublicKey(store, args[0], &buf); err != nil {
 			return err
 		}
 		if err := os.WriteFile(output, buf.Bytes(), 0o644); err != nil {
@@ -246,7 +271,11 @@ Obs: GnuPG före version 2.5 kan inte läsa nycklar med det nya skyddet.`,
 		if err != nil {
 			return err
 		}
-		path, err := app.OwnKeyFile(cwd, args[0])
+		store, err := keyStore(cwd)
+		if err != nil {
+			return err
+		}
+		path, err := app.OwnKeyFile(store, args[0])
 		if err != nil {
 			return err
 		}
@@ -276,6 +305,49 @@ Obs: GnuPG före version 2.5 kan inte läsa nycklar med det nya skyddet.`,
 			return fmt.Errorf("❌ %w", err)
 		}
 		fmt.Println("✅ Nyckeln är omkrypterad med det nya skyddet.")
+		return nil
+	},
+}
+
+var keyMigrateCmd = &cobra.Command{
+	Use:   "migrate",
+	Short: "Flyttar nycklarna från arbetsytans .keys/ till nyckelförrådet",
+	Long: `Flyttar egna nycklar, återkallningscertifikat, nyckelkontrakt och
+importerade publika nycklar från arbetsytans .keys/ till nyckelförrådet
+utanför arbetsytan (` + "`docctl key dir`" + ` visar var det ligger).
+
+Nycklar i arbetsytan följer med när arbetsytan synkas med en molntjänst
+eller kopieras. Filer som redan finns med annat innehåll i nyckelförrådet
+skrivs aldrig över utan ligger kvar.`,
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		root := app.FindProjRoot(cwd)
+		if root == "" {
+			return fmt.Errorf("❌ hittar inget docctl-arbetsutrymme här (.tooling saknas)")
+		}
+		store, err := keys.DefaultDir()
+		if err != nil {
+			return err
+		}
+		return app.MigrateKeys(root, store, os.Stdout)
+	},
+}
+
+var keyDirCmd = &cobra.Command{
+	Use:   "dir",
+	Short: "Visar var nyckelförrådet ligger",
+	Long:  "Visar var nyckelförrådet ligger. Platsen kan ändras med miljövariabeln " + keys.EnvKeysDir + ".",
+	Args:  cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		store, err := keys.DefaultDir()
+		if err != nil {
+			return err
+		}
+		fmt.Println(store)
 		return nil
 	},
 }
@@ -363,7 +435,7 @@ func main() {
 	_ = keyImportCmd.MarkFlagRequired("org")
 	keyListCmd.Flags().String("org", "", "Visa bara nycklar för en förening")
 	keyExportCmd.Flags().StringP("output", "o", "", "Fil att spara nyckeln i (standard: skriv till skärmen)")
-	keyCmd.AddCommand(keyImportCmd, keyListCmd, keyExportCmd, keyProtectCmd)
+	keyCmd.AddCommand(keyImportCmd, keyListCmd, keyExportCmd, keyProtectCmd, keyMigrateCmd, keyDirCmd)
 
 	rootCmd.Version = app.Version()
 	rootCmd.AddCommand(buildCmd, sealCmd, verifyCmd, keyCmd, initCmd, orgCmd, updateTemplatesCmd)

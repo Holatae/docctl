@@ -78,9 +78,7 @@ func TestGenerateKeyContractWithSpecialCharacters(t *testing.T) {
 	if err := FirstTimeRun(filepath.Join(cwd, ".tooling"), cwd, assets.Files); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(cwd, ".keys"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	store := filepath.Join(t.TempDir(), "keys")
 
 	expires := time.Date(2030, 1, 2, 0, 0, 0, 0, time.UTC)
 	meta := keys.KeyMeta{
@@ -94,7 +92,7 @@ func TestGenerateKeyContractWithSpecialCharacters(t *testing.T) {
 		ExpiresAt:   &expires,
 	}
 
-	out, err := GenerateKeyContract(cwd, meta, trickyOrgName, `802000-1234 "\`, "https://example.com/nycklar")
+	out, err := GenerateKeyContract(cwd, store, meta, trickyOrgName, `802000-1234 "\`, "https://example.com/nycklar")
 	if err != nil {
 		t.Fatalf("GenerateKeyContract misslyckades med specialtecken: %v", err)
 	}
@@ -104,7 +102,7 @@ func TestGenerateKeyContractWithSpecialCharacters(t *testing.T) {
 
 	// Utan nyckelkatalog ska kontraktet också gå att skapa.
 	meta.ShortFP = "EFGH5678"
-	if _, err := GenerateKeyContract(cwd, meta, "Förening", "1", ""); err != nil {
+	if _, err := GenerateKeyContract(cwd, store, meta, "Förening", "1", ""); err != nil {
 		t.Fatalf("GenerateKeyContract utan nyckelkatalog: %v", err)
 	}
 

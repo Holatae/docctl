@@ -67,7 +67,7 @@ Externa beroenden som krävs för full funktionalitet: `typst`, `pandoc`, `git`.
 
 | Paket | Ansvar |
 |---|---|
-| `main.go` | Cobra-kommandon (`init`, `build <källor>`, `seal <källor>` / `seal --dir <mapp>`, `verify <arkiv|zip>`, `key import|list|export`, `org add`, `update-templates`), startar TUI utan argument. Kommandona använder `RunE` och fel skrivs till stderr |
+| `main.go` | Cobra-kommandon (`init`, `build <källor>`, `seal <källor>` / `seal --dir <mapp>`, `verify <arkiv|zip>`, `key import|list|export|protect|migrate|dir`, `org add`, `update-templates`), startar TUI utan argument. Kommandona använder `RunE` och fel skrivs till stderr |
 | `internal/app` | Kärnlogik: build-pipeline, försegling, konfiguration, nyckelkontrakt, hjälpfunktioner |
 | `internal/tui` | Terminal UI — Bubble Tea state machine + Huh-formulär |
 | `internal/keys` | EdDSA-nyckelgenerering, listning och upplåsning (ProtonMail/go-crypto). Nya nycklar skyddas med Argon2 och AEAD och en lösenfras på minst 12 tecken (`protect.go`: `HasWeakProtection`, `Reprotect`). `public.go`: lokal katalog för andras publika nycklar (`ImportPublicKey`, `ListSignerKeys`, `FindSignerKey`) |
@@ -155,8 +155,9 @@ Nyckelkontrakt (PDF som binder en nyckel till en person/förening) genereras i `
 | `.tooling/mallar/` | Typst-mallar, kopieras från inbäddad `embed.FS` vid `init` |
 | `.tooling/mallar/fodt/` | Användarens egna FODT-mallar |
 | `.tooling/references.bib` | Global bibliografi (valfri) |
-| `.keys/{OrgID}_{FP}.asc` | Krypterade privata nycklar, aldrig i git |
-| `.keys/publika/{OrgID}_{FULLT_FP}.asc` | Andras importerade publika nycklar (för signering med flera personer), aldrig i git. Privata nycklar avvisas vid import |
+| `<nyckelförråd>/{OrgID}_{FP}.asc` | Krypterade privata nycklar. Nyckelförrådet ligger utanför arbetsytan: `keys.DefaultDir()` = `$DOCCTL_KEYS_DIR` eller `os.UserConfigDir()/docctl/keys`. Funktionerna i `internal/keys` tar förrådet som argument, inte arbetsytan |
+| `<nyckelförråd>/publika/{OrgID}_{FULLT_FP}.asc` | Andras importerade publika nycklar (för signering med flera personer). Privata nycklar avvisas vid import |
+| `.keys/` | Nyckelförrådets gamla plats i arbetsytan. Står kvar i `.gitignore`; `docctl key migrate` (`keys.MigrateLegacy`) flyttar innehållet |
 | `{OrgID}/mallar/{OrgID}.typ` | Organisationsspecifik Typst-mall, skapas vid `org add` |
 | `**/källor/` | Källfiler (Markdown/FODT, bilagor, .bib/.csl) |
 | `**/arkiv/` | Byggda och förseglade filer |
@@ -179,5 +180,5 @@ Lagras i `internal/assets/embeds/` och bäddas in i binären via `//go:embed`. K
 
 ## Säkerhet
 
-- Privata nycklar (`.keys/`), lösenfraser och genererade testarbetsytor får aldrig committas.
+- Privata nycklar (nyckelförrådet och gamla `.keys/`), lösenfraser och genererade testarbetsytor får aldrig committas.
 - Ändringar i `pkg/seal`, `internal/app/seal.go`, `keys.go` eller `keycontract.go` påverkar arkivens juridiska beviskraft. Var försiktig, lägg till tester och nämn det i PR:en.

@@ -23,12 +23,12 @@ func TestGenerateKey(t *testing.T) {
 		t.Fatal("shortFP är tom")
 	}
 
-	expected := filepath.Join(dir, ".keys", "testorg_"+shortFP+".asc")
+	expected := filepath.Join(dir, "testorg_"+shortFP+".asc")
 	if _, err := os.Stat(expected); err != nil {
 		t.Fatalf("förväntad nyckelfil saknas: %s", expected)
 	}
 
-	revoke := filepath.Join(dir, ".keys", "testorg_"+shortFP+"_REVOKE.asc")
+	revoke := filepath.Join(dir, "testorg_"+shortFP+"_REVOKE.asc")
 	if _, err := os.Stat(revoke); err != nil {
 		t.Fatalf("förväntad återkallningsfil saknas: %s", revoke)
 	}
@@ -113,7 +113,7 @@ func TestLoadAndUnlock_CorrectPin(t *testing.T) {
 		t.Fatalf("GenerateKey: %v", err)
 	}
 
-	keyPath := filepath.Join(dir, ".keys", "myorg_"+shortFP+".asc")
+	keyPath := filepath.Join(dir, "myorg_"+shortFP+".asc")
 	entity, err := keys.LoadAndUnlock(keyPath, pin)
 	if err != nil {
 		t.Fatalf("LoadAndUnlock med rätt PIN misslyckades: %v", err)
@@ -138,7 +138,7 @@ func TestLoadAndUnlock_WrongPin(t *testing.T) {
 		t.Fatalf("GenerateKey: %v", err)
 	}
 
-	keyPath := filepath.Join(dir, ".keys", "myorg_"+shortFP+".asc")
+	keyPath := filepath.Join(dir, "myorg_"+shortFP+".asc")
 	_, err = keys.LoadAndUnlock(keyPath, []byte("fel-pin"))
 	if err == nil {
 		t.Fatal("LoadAndUnlock borde misslyckas med fel PIN")

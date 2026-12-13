@@ -11,29 +11,29 @@ import (
 	"github.com/Holatae/docctl/internal/keys"
 )
 
-// ImportSignerKey importerar en annan persons publika nyckel till den lokala
-// nyckelkatalogen för föreningen orgID, så att personen kan väljas som
-// signerare. Föreningen måste finnas i config.yaml.
-func ImportSignerKey(projRoot, orgID, path string) (keys.KeyMeta, error) {
+// ImportSignerKey importerar en annan persons publika nyckel till
+// nyckelförrådet storeDir för föreningen orgID, så att personen kan väljas
+// som signerare. Föreningen måste finnas i arbetsytans config.yaml.
+func ImportSignerKey(projRoot, storeDir, orgID, path string) (keys.KeyMeta, error) {
 	if err := requireOrg(projRoot, orgID); err != nil {
 		return keys.KeyMeta{}, err
 	}
-	meta, err := keys.ImportPublicKey(projRoot, orgID, path)
+	meta, err := keys.ImportPublicKey(storeDir, orgID, path)
 	if err != nil {
 		return keys.KeyMeta{}, fmt.Errorf("kunde inte importera nyckeln: %w", err)
 	}
 	return meta, nil
 }
 
-// ListSignerKeys skriver en tabell över de nycklar som kan väljas som
-// signerare för orgID (tomt betyder alla föreningar) till w.
-func ListSignerKeys(projRoot, orgID string, w io.Writer) error {
+// ListSignerKeys skriver en tabell över de nycklar i storeDir som kan
+// väljas som signerare för orgID (tomt betyder alla föreningar) till w.
+func ListSignerKeys(projRoot, storeDir, orgID string, w io.Writer) error {
 	if orgID != "" {
 		if err := requireOrg(projRoot, orgID); err != nil {
 			return err
 		}
 	}
-	list, err := keys.ListSignerKeys(projRoot, orgID)
+	list, err := keys.ListSignerKeys(storeDir, orgID)
 	if err != nil {
 		return fmt.Errorf("kunde inte läsa nyckelkatalogen: %w", err)
 	}
@@ -62,12 +62,12 @@ func ListSignerKeys(projRoot, orgID string, w io.Writer) error {
 // ExportOwnPublicKey skriver den publika delen av en egen nyckel, vald med
 // hela fingeravtrycket, till w. Den kan sedan skickas till den som förbereder
 // en signering.
-func ExportOwnPublicKey(projRoot, fingerprint string, w io.Writer) error {
+func ExportOwnPublicKey(storeDir, fingerprint string, w io.Writer) error {
 	fp, err := keys.NormalizeFingerprint(fingerprint)
 	if err != nil {
 		return err
 	}
-	list, err := keys.ListSignerKeys(projRoot, "")
+	list, err := keys.ListSignerKeys(storeDir, "")
 	if err != nil {
 		return fmt.Errorf("kunde inte läsa nyckelkatalogen: %w", err)
 	}
@@ -90,12 +90,12 @@ func ExportOwnPublicKey(projRoot, fingerprint string, w io.Writer) error {
 
 // OwnKeyFile returnerar sökvägen till den egna privata nyckeln med det
 // fullständiga fingeravtrycket fingerprint.
-func OwnKeyFile(projRoot, fingerprint string) (string, error) {
+func OwnKeyFile(storeDir, fingerprint string) (string, error) {
 	fp, err := keys.NormalizeFingerprint(fingerprint)
 	if err != nil {
 		return "", err
 	}
-	list, err := keys.ListSignerKeys(projRoot, "")
+	list, err := keys.ListSignerKeys(storeDir, "")
 	if err != nil {
 		return "", fmt.Errorf("kunde inte läsa nyckelkatalogen: %w", err)
 	}
@@ -105,6 +105,40 @@ func OwnKeyFile(projRoot, fingerprint string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("hittar ingen egen nyckel med fingeravtrycket %s", keys.FormatFingerprint(fp))
+}
+
+// LegacyKeysHint returnerar en uppmaning att flytta nycklarna om arbetsytan
+// projRoot har nycklar på den gamla platsen (.keys/), annars "".
+func LegacyKeysHint(projRoot, storeDir string) string {
+	if projRoot == "" || !keys.HasLegacyKeys(projRoot) {
+		return ""
+	}
+	return fmt.Sprintf("⚠️  Arbetsytan har nycklar i %s. Nycklarna ligger numera utanför arbetsytan, i %s, så att de inte följer med när arbetsytan synkas eller delas. Flytta dem med 'docctl key migrate'.",
+		keys.LegacyDir(projRoot), storeDir)
+}
+
+// MigrateKeys flyttar nycklarna från arbetsytans .keys/ till storeDir och
+// skriver vad som hände till w.
+func MigrateKeys(projRoot, storeDir string, w io.Writer) error {
+	res, err := keys.MigrateLegacy(projRoot, storeDir)
+	if err != nil {
+		return fmt.Errorf("kunde inte flytta nycklarna: %w", err)
+	}
+	if len(res.Moved) == 0 && len(res.Skipped) == 0 {
+		_, err := fmt.Fprintf(w, "Det finns inga nycklar att flytta i %s.\n", keys.LegacyDir(projRoot))
+		return err
+	}
+	for _, f := range res.Moved {
+		_, _ = fmt.Fprintf(w, "   -> %s\n", f)
+	}
+	_, _ = fmt.Fprintf(w, "✅ Flyttade %d filer till %s\n", len(res.Moved), storeDir)
+	if len(res.Skipped) > 0 {
+		_, _ = fmt.Fprintf(w, "⚠️  %d filer finns redan med annat innehåll i nyckelförrådet och ligger kvar i %s:\n", len(res.Skipped), keys.LegacyDir(projRoot))
+		for _, f := range res.Skipped {
+			_, _ = fmt.Fprintf(w, "   - %s\n", f)
+		}
+	}
+	return nil
 }
 
 // requireOrg kontrollerar att orgID är giltigt och finns i config.yaml.

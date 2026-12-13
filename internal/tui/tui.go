@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"bufio"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/ProtonMail/go-crypto/openpgp"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/huh"
+	"golang.org/x/term"
 )
 
 type AppContext struct {
@@ -68,7 +70,9 @@ const (
 type mainModel struct {
 	state appState
 	cwd   string
-	cfg   *app.Config
+	// keysDir är nyckelförrådet (keys.DefaultDir).
+	keysDir string
+	cfg     *app.Config
 
 	selectedOrg             app.Association
 	selectedDocumentType    DocumentType
@@ -529,7 +533,7 @@ func (m mainModel) updateAskNukeSealedForSeal(msg tea.Msg) (tea.Model, tea.Cmd) 
 
 // goToKeySelect laddar tillgängliga nycklar och går till rätt state.
 func (m mainModel) goToKeySelect() (mainModel, tea.Cmd) {
-	orgKeys, err := keys.ListKeysForOrg(m.cwd, m.selectedOrg.Id)
+	orgKeys, err := keys.ListKeysForOrg(m.keysDir, m.selectedOrg.Id)
 	if err != nil || len(orgKeys) == 0 {
 		fmt.Println("❌ Inga signeringsnycklar hittades för", m.selectedOrg.Id, "– gå till Inställningar → Nyckelhantering för att skapa en.")
 		return m.goToMainMenu()
@@ -618,9 +622,9 @@ func (m mainModel) updateKeyManagementMenu(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.activeForm = createGenerateKeyForm(m.cfg.Foreningar)
 			cmds = append(cmds, m.activeForm.Init())
 		case "list":
-			allKeys, err := keys.ListAllKeys(m.cwd)
+			allKeys, err := keys.ListAllKeys(m.keysDir)
 			if err != nil || len(allKeys) == 0 {
-				fmt.Println("Inga nycklar hittades i", m.cwd+"/.keys/")
+				fmt.Println("Inga nycklar hittades i", m.keysDir)
 				m.activeForm = createKeyManagementMenuForm()
 				cmds = append(cmds, m.activeForm.Init())
 			} else {
@@ -629,9 +633,9 @@ func (m mainModel) updateKeyManagementMenu(msg tea.Msg) (tea.Model, tea.Cmd) {
 				cmds = append(cmds, m.activeForm.Init())
 			}
 		case "export_key":
-			allKeys, err := keys.ListAllKeys(m.cwd)
+			allKeys, err := keys.ListAllKeys(m.keysDir)
 			if err != nil || len(allKeys) == 0 {
-				fmt.Println("Inga nycklar hittades i", m.cwd+"/.keys/")
+				fmt.Println("Inga nycklar hittades i", m.keysDir)
 				m.activeForm = createKeyManagementMenuForm()
 				cmds = append(cmds, m.activeForm.Init())
 			} else {
@@ -641,9 +645,9 @@ func (m mainModel) updateKeyManagementMenu(msg tea.Msg) (tea.Model, tea.Cmd) {
 				cmds = append(cmds, m.activeForm.Init())
 			}
 		case "key_contract":
-			allKeys, err := keys.ListAllKeys(m.cwd)
+			allKeys, err := keys.ListAllKeys(m.keysDir)
 			if err != nil || len(allKeys) == 0 {
-				fmt.Println("Inga nycklar hittades i", m.cwd+"/.keys/")
+				fmt.Println("Inga nycklar hittades i", m.keysDir)
 				m.activeForm = createKeyManagementMenuForm()
 				cmds = append(cmds, m.activeForm.Init())
 			} else {
@@ -717,7 +721,7 @@ func (m mainModel) updateGenerateKey(msg tea.Msg) (tea.Model, tea.Cmd) {
 			expiresAt = &t
 		}
 
-		shortFP, err := keys.GenerateKey(m.cwd, orgID, name, label, email, []byte(pin), expiresAt)
+		shortFP, err := keys.GenerateKey(m.keysDir, orgID, name, label, email, []byte(pin), expiresAt)
 		if err != nil {
 			fmt.Println("❌ Kunde inte generera nyckel:", err)
 		} else {
@@ -753,7 +757,7 @@ func (m mainModel) updateExportPublicKey(msg tea.Msg) (tea.Model, tea.Cmd) {
 				break
 			}
 		}
-		outputPath := filepath.Join(m.cwd, ".keys",
+		outputPath := filepath.Join(m.keysDir,
 			fmt.Sprintf("%s_%s_PUBLIC_KEY.asc", meta.OrgID, meta.ShortFP))
 		if err := app.ExportPublicKey(meta.FilePath, outputPath); err != nil {
 			m.resultMsg = fmt.Sprintf("❌ Kunde inte exportera nyckel:\n%v", err)
@@ -794,7 +798,7 @@ func (m mainModel) updateGenerateKeyContract(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		org := m.cfg.Foreningar[meta.OrgID]
-		outputPath, err := app.GenerateKeyContract(m.cwd, meta, org.Name, org.OrgNummer, keyDir)
+		outputPath, err := app.GenerateKeyContract(m.cwd, m.keysDir, meta, org.Name, org.OrgNummer, keyDir)
 		if err != nil {
 			m.resultMsg = fmt.Sprintf("❌ Kunde inte generera nyckelkontrakt:\n%v", err)
 		} else {
@@ -1315,9 +1319,18 @@ func StartTUI() error {
 	cwd, _ := os.Getwd()
 	cfg := app.Config{}
 
+	keysDir, err := keys.DefaultDir()
+	if err != nil {
+		return err
+	}
+	if err := offerKeyMigration(cwd, keysDir); err != nil {
+		return err
+	}
+
 	initialModel := mainModel{
 		state:        stateMainMenu,
 		cwd:          cwd,
+		keysDir:      keysDir,
 		cfg:          &cfg,
 		mainMenu:     createMainMenuForm(),
 		settingsMenu: createSettingsMenuForm(),
@@ -1338,5 +1351,28 @@ func StartTUI() error {
 	if m, ok := finalModel.(mainModel); ok && m.errMsg != "" {
 		return fmt.Errorf("%s", m.errMsg)
 	}
+	return nil
+}
+
+// offerKeyMigration frågar om nycklarna ska flyttas om arbetsytan har
+// nycklar på den gamla platsen (.keys/). Frågan ställs före TUI:t, i den
+// vanliga terminalen, och bara om stdin är en terminal.
+func offerKeyMigration(cwd, keysDir string) error {
+	root := app.FindProjRoot(cwd)
+	hint := app.LegacyKeysHint(root, keysDir)
+	if hint == "" {
+		return nil
+	}
+	fmt.Println(hint)
+	if !term.IsTerminal(int(os.Stdin.Fd())) {
+		return nil
+	}
+	fmt.Print("Flytta nycklarna nu? [j/N] ")
+	answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	switch strings.ToLower(strings.TrimSpace(answer)) {
+	case "j", "ja", "y", "yes":
+		return app.MigrateKeys(root, keysDir, os.Stdout)
+	}
+	fmt.Println("Nycklarna flyttades inte. Nycklar i .keys/ visas inte förrän de har flyttats.")
 	return nil
 }

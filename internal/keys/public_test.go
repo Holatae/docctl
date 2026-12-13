@@ -49,7 +49,7 @@ func TestImportPublicKey_SavesUnderFullFingerprint(t *testing.T) {
 	if meta.OrgID != "MIFF" || meta.Name != "Test Testsson" || meta.Email != "test@example.com" {
 		t.Errorf("fel metadata: %+v", meta)
 	}
-	wantPath := filepath.Join(root, ".keys", "publika", "MIFF_"+fp+".asc")
+	wantPath := filepath.Join(root, "publika", "MIFF_"+fp+".asc")
 	if meta.FilePath != wantPath {
 		t.Errorf("FilePath = %s, vill ha %s", meta.FilePath, wantPath)
 	}
@@ -151,7 +151,7 @@ func TestListSignerKeys_OwnAndImported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ownPath := filepath.Join(root, ".keys", "MIFF_"+ownShort+".asc")
+	ownPath := filepath.Join(root, "MIFF_"+ownShort+".asc")
 
 	other := generateTestKey(t, pin, nil)
 	if _, err := ImportPublicKey(root, "MIFF", writeTemp(t, publicKeyOf(t, other))); err != nil {
