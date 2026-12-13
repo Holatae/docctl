@@ -145,8 +145,17 @@ Att signaturen stämmer mot arkivets egen PUBLIC_KEY.asc bevisar inte vem som
 har signerat. Ange därför fingeravtrycket från nyckelkontraktet med
 --fingerprint, eller betrodda nycklar med --keyring.
 
+Varje kontroll (dokumentintegritet, signatur, nyckelns giltighet,
+signerarens identitet, att alla har signerat och tidsbevis) ger ett av tre
+utfall: godkänd, underkänd eller kan inte fastställas. Det sista betyder att
+inget fel har hittats men att underlaget inte räcker, t.ex. för att ingen
+betrodd nyckel angavs.
+
 Sökvägen kan vara arkiv-mappen, ett ZIP-arkivpaket, källor-mappen eller
-mötesmappen. Exit-koden är 0 om arkivet godkänns och 1 annars.`,
+mötesmappen. Exit-koden är 1 om arkivet är ändrat, en signatur eller nyckel
+är ogiltig eller någon inte har signerat, annars 0. Med --strict är den 1
+även när resultatet inte kan fastställas, så att bara ett helt godkänt
+resultat ger 0.`,
 	Example: `docctl verify MIFF/Årsakter/2025/styrelsen/2025-05-05/arkiv --fingerprint "B45B 6781 8018 218A C5A6  89EA A15B E32D EB2C 51A0"
 docctl verify 2025-05-05_Arkivpaket.zip --keyring foreningens-nycklar.asc`,
 	Args: cobra.ExactArgs(1),
@@ -154,10 +163,14 @@ docctl verify 2025-05-05_Arkivpaket.zip --keyring foreningens-nycklar.asc`,
 		fps, _ := cmd.Flags().GetStringArray("fingerprint")
 		keyring, _ := cmd.Flags().GetString("keyring")
 		noOTS, _ := cmd.Flags().GetBool("no-ots")
+		strict, _ := cmd.Flags().GetBool("strict")
+		noZIPLimits, _ := cmd.Flags().GetBool("no-zip-limits")
 		return app.DoVerify(args[0], app.VerifyOptions{
 			Fingerprints: fps,
 			KeyringPath:  keyring,
 			OTS:          !noOTS,
+			Strict:       strict,
+			NoZIPLimits:  noZIPLimits,
 		}, os.Stdout)
 	},
 }
@@ -430,6 +443,8 @@ func main() {
 	verifyCmd.Flags().StringArray("fingerprint", nil, "Betrott fullständigt fingeravtryck (kan anges flera gånger)")
 	verifyCmd.Flags().String("keyring", "", "Fil med betrodda publika nycklar att verifiera mot i stället för arkivets PUBLIC_KEY.asc")
 	verifyCmd.Flags().Bool("no-ots", false, "Hoppa över kontrollen av OpenTimestamps-stämpeln")
+	verifyCmd.Flags().Bool("no-zip-limits", false, "Stäng av säkerhetsgränserna för ZIP-arkiv (antal filer, storlek, komprimeringsgrad). Bara för arkiv från en källa du litar på")
+	verifyCmd.Flags().Bool("strict", false, "Ge exit-kod 1 om resultatet inte kan fastställas, t.ex. utan betrodd nyckel")
 
 	keyImportCmd.Flags().String("org", "", "Föreningen (kortnamn) som nyckeln hör till")
 	_ = keyImportCmd.MarkFlagRequired("org")

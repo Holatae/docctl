@@ -296,6 +296,9 @@ func TestVerifyExpiredKeyUsesSigningTime(t *testing.T) {
 	if !strings.Contains(strings.Join(r.Problems, "\n"), "gått ut") {
 		t.Errorf("Förväntade ett fel om utgången nyckel, fick %v", r.Problems)
 	}
+	if c, _ := r.Check(CheckKey); c.Outcome != OutcomeFailed {
+		t.Errorf("en utgången nyckel ska underkänna nyckelkontrollen, fick %+v", c)
+	}
 }
 
 func TestVerifyRevokedKey(t *testing.T) {
