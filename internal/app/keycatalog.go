@@ -88,6 +88,25 @@ func ExportOwnPublicKey(projRoot, fingerprint string, w io.Writer) error {
 	return fmt.Errorf("hittar ingen egen nyckel med fingeravtrycket %s", keys.FormatFingerprint(fp))
 }
 
+// OwnKeyFile returnerar sökvägen till den egna privata nyckeln med det
+// fullständiga fingeravtrycket fingerprint.
+func OwnKeyFile(projRoot, fingerprint string) (string, error) {
+	fp, err := keys.NormalizeFingerprint(fingerprint)
+	if err != nil {
+		return "", err
+	}
+	list, err := keys.ListSignerKeys(projRoot, "")
+	if err != nil {
+		return "", fmt.Errorf("kunde inte läsa nyckelkatalogen: %w", err)
+	}
+	for _, k := range list {
+		if k.Fingerprint == fp && k.Own {
+			return k.FilePath, nil
+		}
+	}
+	return "", fmt.Errorf("hittar ingen egen nyckel med fingeravtrycket %s", keys.FormatFingerprint(fp))
+}
+
 // requireOrg kontrollerar att orgID är giltigt och finns i config.yaml.
 func requireOrg(projRoot, orgID string) error {
 	if err := ValidateOrgID(orgID); err != nil {

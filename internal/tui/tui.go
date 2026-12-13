@@ -538,7 +538,7 @@ func (m mainModel) goToKeySelect() (mainModel, tea.Cmd) {
 	m.availableKeys = orgKeys
 
 	if len(orgKeys) == 1 {
-		// Bara en nyckel – välj direkt och gå till PIN-input
+		// Bara en nyckel – välj direkt och fråga efter lösenfrasen
 		m.selectedKeyMeta = orgKeys[0]
 		m.state = stateEnterPinForSeal
 		m.activeForm = createPinInputForm()
@@ -698,7 +698,7 @@ func (m mainModel) updateGenerateKey(msg tea.Msg) (tea.Model, tea.Cmd) {
 		pinConfirm := m.activeForm.GetString("pin_confirm")
 
 		if pin != pinConfirm {
-			fmt.Println("❌ PIN-koderna matchar inte – försök igen.")
+			fmt.Println("❌ Lösenfraserna matchar inte – försök igen.")
 			m.activeForm = createGenerateKeyForm(m.cfg.Foreningar)
 			cmds = append(cmds, m.activeForm.Init())
 			return m, tea.Batch(cmds...)

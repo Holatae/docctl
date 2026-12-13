@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/ProtonMail/go-crypto/openpgp/armor"
@@ -30,18 +29,6 @@ type KeyMeta struct {
 	Created   time.Time
 	ExpiresAt *time.Time
 	FilePath  string
-}
-
-// MinPINLength är minsta längd på PIN-koden för nya nycklar.
-const MinPINLength = 6
-
-// ValidatePIN kontrollerar att en ny PIN-kod är tillräckligt lång för att
-// skydda privatnyckeln om .keys/ skulle läcka.
-func ValidatePIN(pin string) error {
-	if utf8.RuneCountInString(pin) < MinPINLength {
-		return fmt.Errorf("PIN-koden måste vara minst %d tecken", MinPINLength)
-	}
-	return nil
 }
 
 func KeysDir(projectRoot string) string {
@@ -74,7 +61,12 @@ func shortFingerprint(fp []byte) string {
 	return full
 }
 
-func GenerateKey(projectRoot, orgID, name, label, email string, pin []byte, expiresAt *time.Time) (shortFP string, err error) {
+// GenerateKey skapar en ny Ed25519-nyckel för orgID, skyddad med
+// passphrase (se protectionConfig), och ett återkallningscertifikat bredvid.
+func GenerateKey(projectRoot, orgID, name, label, email string, passphrase []byte, expiresAt *time.Time) (shortFP string, err error) {
+	if err := ValidatePassphrase(string(passphrase)); err != nil {
+		return "", err
+	}
 	cfg := &packet.Config{Algorithm: packet.PubKeyAlgoEdDSA}
 	if expiresAt != nil {
 		secs := uint32(time.Until(*expiresAt).Seconds())
@@ -93,7 +85,7 @@ func GenerateKey(projectRoot, orgID, name, label, email string, pin []byte, expi
 		return "", fmt.Errorf("kunde inte skapa nyckelkatalog: %w", err)
 	}
 
-	// Generera återkallningscertifikat INNAN privatnyckeln krypteras (Encrypt nollsätter PrivateKey.PrivateKey).
+	// Generera återkallningscertifikat INNAN privatnyckeln krypteras (krypteringen nollsätter PrivateKey.PrivateKey).
 	if err := entity.RevokeKey(packet.KeyCompromised, "Nyckeln har förlorats eller röjts", nil); err != nil {
 		return "", fmt.Errorf("kunde inte generera återkallningscertifikat: %w", err)
 	}
@@ -128,16 +120,8 @@ func GenerateKey(projectRoot, orgID, name, label, email string, pin []byte, expi
 	_ = wRev.Close()
 	_ = fRev.Close()
 
-	// Kryptera privatnyckel med PIN
-	if err := entity.PrivateKey.Encrypt(pin); err != nil {
-		return "", fmt.Errorf("kunde inte kryptera nyckel: %w", err)
-	}
-	for _, sub := range entity.Subkeys {
-		if sub.PrivateKey != nil {
-			if err := sub.PrivateKey.Encrypt(pin); err != nil {
-				return "", fmt.Errorf("kunde inte kryptera undernyckel: %w", err)
-			}
-		}
+	if err := encryptEntity(entity, passphrase); err != nil {
+		return "", err
 	}
 
 	f, err := os.OpenFile(keyPath, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
@@ -249,7 +233,7 @@ func readKeyMeta(path string) (KeyMeta, error) {
 	return meta, nil
 }
 
-// LoadAndUnlock läser en privat nyckel från filePath, låser upp den med pin
+// LoadAndUnlock läser en privat nyckel från filePath, låser upp den med lösenfrasen pin
 // och kontrollerar att den går att signera med just nu. Nyckeln avvisas om
 // filen saknar privat nyckel, om nyckeln har gått ut eller är återkallad,
 // eller om den saknar en användbar signeringsnyckel.
@@ -284,7 +268,7 @@ func loadAndUnlockAt(filePath string, pin []byte, now time.Time) (*openpgp.Entit
 
 	if e.PrivateKey.Encrypted {
 		if err := e.PrivateKey.Decrypt(pin); err != nil {
-			return nil, fmt.Errorf("fel PIN-kod")
+			return nil, fmt.Errorf("fel lösenfras")
 		}
 	}
 	for _, sub := range e.Subkeys {

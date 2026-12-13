@@ -70,7 +70,7 @@ Externa beroenden som krävs för full funktionalitet: `typst`, `pandoc`, `git`.
 | `main.go` | Cobra-kommandon (`init`, `build <källor>`, `seal <källor>` / `seal --dir <mapp>`, `verify <arkiv|zip>`, `key import|list|export`, `org add`, `update-templates`), startar TUI utan argument. Kommandona använder `RunE` och fel skrivs till stderr |
 | `internal/app` | Kärnlogik: build-pipeline, försegling, konfiguration, nyckelkontrakt, hjälpfunktioner |
 | `internal/tui` | Terminal UI — Bubble Tea state machine + Huh-formulär |
-| `internal/keys` | EdDSA-nyckelgenerering, listning och upplåsning (ProtonMail/go-crypto). `public.go`: lokal katalog för andras publika nycklar (`ImportPublicKey`, `ListSignerKeys`, `FindSignerKey`) |
+| `internal/keys` | EdDSA-nyckelgenerering, listning och upplåsning (ProtonMail/go-crypto). Nya nycklar skyddas med Argon2 och AEAD och en lösenfras på minst 12 tecken (`protect.go`: `HasWeakProtection`, `Reprotect`). `public.go`: lokal katalog för andras publika nycklar (`ImportPublicKey`, `ListSignerKeys`, `FindSignerKey`) |
 | `internal/assets` | Inbäddade Typst-mallar och `blank.fodt` via `embed.FS` |
 | `pkg/seal` | Publikt, fristående förseglings-API (`Seal`, `Verify`, `ParseManifest`, `Signer`, `NewEntitySigner`, `NewGPGSigner`). Flera signerare: `Prepare`, `Sign`, `ReadStatus`, `Package` i `multi.go`. Skriver aldrig till stdout |
 
@@ -179,5 +179,5 @@ Lagras i `internal/assets/embeds/` och bäddas in i binären via `//go:embed`. K
 
 ## Säkerhet
 
-- Privata nycklar (`.keys/`), PIN-koder och genererade testarbetsytor får aldrig committas.
+- Privata nycklar (`.keys/`), lösenfraser och genererade testarbetsytor får aldrig committas.
 - Ändringar i `pkg/seal`, `internal/app/seal.go`, `keys.go` eller `keycontract.go` påverkar arkivens juridiska beviskraft. Var försiktig, lägg till tester och nämn det i PR:en.

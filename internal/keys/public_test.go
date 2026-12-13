@@ -33,7 +33,7 @@ func writeTemp(t *testing.T, data []byte) string {
 }
 
 func TestImportPublicKey_SavesUnderFullFingerprint(t *testing.T) {
-	src := generateTestKey(t, []byte("123456"), nil)
+	src := generateTestKey(t, []byte("korrekt häst batteri"), nil)
 	want := readEntity(t, src)
 	root := t.TempDir()
 
@@ -61,7 +61,7 @@ func TestImportPublicKey_SavesUnderFullFingerprint(t *testing.T) {
 }
 
 func TestImportPublicKey_SameKeyTwiceGivesOneFile(t *testing.T) {
-	src := generateTestKey(t, []byte("123456"), nil)
+	src := generateTestKey(t, []byte("korrekt häst batteri"), nil)
 	root := t.TempDir()
 	path := writeTemp(t, publicKeyOf(t, src))
 
@@ -80,7 +80,7 @@ func TestImportPublicKey_SameKeyTwiceGivesOneFile(t *testing.T) {
 }
 
 func TestImportPublicKey_AcceptsBinaryKey(t *testing.T) {
-	e := readEntity(t, generateTestKey(t, []byte("123456"), nil))
+	e := readEntity(t, generateTestKey(t, []byte("korrekt häst batteri"), nil))
 	var b bytes.Buffer
 	if err := e.Serialize(&b); err != nil {
 		t.Fatal(err)
@@ -91,7 +91,7 @@ func TestImportPublicKey_AcceptsBinaryKey(t *testing.T) {
 }
 
 func TestImportPublicKey_RejectsPrivateKey(t *testing.T) {
-	src := generateTestKey(t, []byte("123456"), nil)
+	src := generateTestKey(t, []byte("korrekt häst batteri"), nil)
 	root := t.TempDir()
 	_, err := ImportPublicKey(root, "MIFF", src)
 	expectErr(t, err, "privat nyckel")
@@ -101,8 +101,8 @@ func TestImportPublicKey_RejectsPrivateKey(t *testing.T) {
 }
 
 func TestImportPublicKey_RejectsSeveralKeys(t *testing.T) {
-	a := publicKeyOf(t, generateTestKey(t, []byte("123456"), nil))
-	b := publicKeyOf(t, generateTestKey(t, []byte("123456"), nil))
+	a := publicKeyOf(t, generateTestKey(t, []byte("korrekt häst batteri"), nil))
+	b := publicKeyOf(t, generateTestKey(t, []byte("korrekt häst batteri"), nil))
 	_, err := ImportPublicKey(t.TempDir(), "MIFF", writeTemp(t, append(a, b...)))
 	expectErr(t, err, "2 nycklar")
 }
@@ -113,7 +113,7 @@ func TestImportPublicKey_RejectsGarbage(t *testing.T) {
 }
 
 func TestImportPublicKey_RejectsInvalidOrgID(t *testing.T) {
-	path := writeTemp(t, publicKeyOf(t, generateTestKey(t, []byte("123456"), nil)))
+	path := writeTemp(t, publicKeyOf(t, generateTestKey(t, []byte("korrekt häst batteri"), nil)))
 	for _, org := range []string{"", "../x", "a/b", "*"} {
 		if _, err := ImportPublicKey(t.TempDir(), org, path); err == nil {
 			t.Errorf("org-ID %q godtogs", org)
@@ -123,7 +123,7 @@ func TestImportPublicKey_RejectsInvalidOrgID(t *testing.T) {
 
 func TestImportPublicKey_RejectsExpiredKey(t *testing.T) {
 	expires := time.Now().Add(48 * time.Hour)
-	pub := publicKeyOf(t, generateTestKey(t, []byte("123456"), &expires))
+	pub := publicKeyOf(t, generateTestKey(t, []byte("korrekt häst batteri"), &expires))
 	_, err := importPublicKeyAt(t.TempDir(), "MIFF", pub, time.Now().Add(30*24*time.Hour))
 	expectErr(t, err, "gick ut")
 }
@@ -145,7 +145,7 @@ func TestImportPublicKey_RejectsRevokedKey(t *testing.T) {
 
 func TestListSignerKeys_OwnAndImported(t *testing.T) {
 	root := t.TempDir()
-	pin := []byte("123456")
+	pin := []byte("korrekt häst batteri")
 
 	ownShort, err := GenerateKey(root, "MIFF", "Anna Andersson", "Ordförande", "anna@example.com", pin, nil)
 	if err != nil {
@@ -201,7 +201,7 @@ func TestListSignerKeys_EmptyWorkspace(t *testing.T) {
 
 func TestFindSignerKey(t *testing.T) {
 	root := t.TempDir()
-	src := generateTestKey(t, []byte("123456"), nil)
+	src := generateTestKey(t, []byte("korrekt häst batteri"), nil)
 	meta, err := ImportPublicKey(root, "MIFF", writeTemp(t, publicKeyOf(t, src)))
 	if err != nil {
 		t.Fatal(err)
@@ -224,7 +224,7 @@ func TestFindSignerKey(t *testing.T) {
 }
 
 func TestPublicKeyArmored_StripsPrivateKey(t *testing.T) {
-	pub := publicKeyOf(t, generateTestKey(t, []byte("123456"), nil))
+	pub := publicKeyOf(t, generateTestKey(t, []byte("korrekt häst batteri"), nil))
 	if !bytes.HasSuffix(pub, []byte("-----\n")) {
 		t.Error("exporten slutar inte med en radbrytning")
 	}

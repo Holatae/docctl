@@ -15,7 +15,7 @@ import (
 func generatePublicKeyFile(t *testing.T, name string) (string, keys.KeyMeta) {
 	t.Helper()
 	other := t.TempDir()
-	if _, err := keys.GenerateKey(other, "X", name, "Justerare", "x@example.com", []byte("123456"), nil); err != nil {
+	if _, err := keys.GenerateKey(other, "X", name, "Justerare", "x@example.com", []byte("korrekt häst batteri"), nil); err != nil {
 		t.Fatal(err)
 	}
 	list, err := keys.ListSignerKeys(other, "X")
@@ -89,7 +89,7 @@ func TestListSignerKeys_Empty(t *testing.T) {
 
 func TestExportOwnPublicKey(t *testing.T) {
 	root, org := setupTestOrg(t)
-	if _, err := keys.GenerateKey(root, org, "Anna Ordförande", "Ordförande", "anna@example.com", []byte("123456"), nil); err != nil {
+	if _, err := keys.GenerateKey(root, org, "Anna Ordförande", "Ordförande", "anna@example.com", []byte("korrekt häst batteri"), nil); err != nil {
 		t.Fatal(err)
 	}
 	list, err := keys.ListSignerKeys(root, org)
