@@ -61,6 +61,8 @@ go run main.go          # Kör utan att bygga binär
 docker build -t docctl-test . && docker run --rm docctl-test   # Tester i Fedora-container med typst/pandoc/libreoffice
 ```
 
+`pkg/seal/testdata/golden/` innehåller incheckade förseglade arkiv i varje formatversion (0, 1, 2, ZIP och signerat med GnuPG) med förväntat resultat i `cases.json` (`golden_test.go`). De får aldrig ändras för att få ett test att gå igenom: ett ändrat resultat betyder att verifieringen av befintliga arkiv har ändrats. Nya fall skapas med `go test ./pkg/seal -run TestGolden -update-golden`, som inte skriver över befintliga arkiv. `.gitattributes` hindrar git från att ändra radslut i dem.
+
 Externa beroenden som krävs för full funktionalitet: `typst`, `pandoc`, `git`. Valfria: `libreoffice` (FODT-källor; tester hoppas över om det saknas, men Docker-imagen har det) och `ots` (OpenTimestamps). Signering sker i Go via ProtonMail/go-crypto och kräver alltså inte `gpg`.
 
 ## Paketarkitektur
