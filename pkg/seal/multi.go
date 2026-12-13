@@ -17,8 +17,6 @@ import (
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/ProtonMail/go-crypto/openpgp/armor"
-	pgperrors "github.com/ProtonMail/go-crypto/openpgp/errors"
-	"github.com/ProtonMail/go-crypto/openpgp/packet"
 )
 
 // Mappar i arkivroten för arkiv med flera signerare (formatversion 2).
@@ -345,8 +343,8 @@ func Sign(dir string, signer Signer, opts SignOptions) (*SignResult, error) {
 	}
 	// Kontrollera signaturen innan den sparas, så att en signerare som
 	// t.ex. använder fel undernyckel upptäcks direkt.
-	if _, _, err := verifyAtSigningTime(keyring, manifest, sig); err != nil {
-		return nil, fmt.Errorf("den nya signaturen kunde inte verifieras mot %s: %w", KeyPath(fp), err)
+	if _, err := checkDetached(keyring, manifest, sig); err != nil {
+		return nil, fmt.Errorf("den nya signaturen kunde inte verifieras mot %s: %s", KeyPath(fp), describeSignatureError(err))
 	}
 
 	sigDir := filepath.Join(dir, SignaturesDir)
@@ -463,6 +461,9 @@ type SignerStatus struct {
 	Timestamped bool
 	// Problem beskriver varför signaturen är ogiltig.
 	Problem string
+	// Warnings är förhållanden som inte gör signaturen ogiltig men som bör
+	// visas, t.ex. att nyckeln har återkallats efter signeringen.
+	Warnings []string
 }
 
 // Status är signeringsstatus för ett arkiv med flera signerare.
@@ -539,13 +540,17 @@ func checkSigner(fsys fs.FS, manifest []byte, entry SignerEntry, keyring openpgp
 			return s, nil
 		}
 	}
-	key, sigPacket, err := verifyAtSigningTime(keyring, manifest, sig)
-	if sigPacket != nil {
-		s.SignedAt = sigPacket.CreationTime
+	res, err := checkDetached(keyring, manifest, sig)
+	key := res.Key
+	if res.Sig != nil {
+		s.SignedAt = res.Sig.CreationTime
 	}
 	if err != nil {
-		s.Problem = err.Error()
+		s.Problem = describeSignatureError(err)
 		return s, key
+	}
+	if res.LaterRevocation != nil {
+		s.Warnings = append(s.Warnings, laterRevocationWarning(entry.Name, res))
 	}
 	if got := fingerprintOf(key); got != entry.Fingerprint {
 		s.Problem = fmt.Sprintf("signaturen är gjord med nyckeln %s, inte med %s", got, entry.Fingerprint)
@@ -553,43 +558,6 @@ func checkSigner(fsys fs.FS, manifest []byte, entry SignerEntry, keyring openpgp
 	}
 	s.State = SignerSigned
 	return s, key
-}
-
-// verifyAtSigningTime kontrollerar en avskild signatur över message.
-// Nyckelns giltighet bedöms vid signaturens skapandetid, så att en nyckel som
-// har gått ut senare inte gör signaturen ogiltig. En nyckel som har
-// återkallats som röjd underkänner alltid signaturen.
-func verifyAtSigningTime(keyring openpgp.EntityList, message, sig []byte) (*openpgp.Entity, *packet.Signature, error) {
-	sigPacket, err := readSignaturePacket(sig)
-	if err != nil {
-		return nil, nil, fmt.Errorf("signaturen kunde inte läsas: %w", err)
-	}
-	body, err := dearmorSignature(sig)
-	if err != nil {
-		return nil, sigPacket, fmt.Errorf("signaturen kunde inte läsas: %w", err)
-	}
-	cfg := &packet.Config{Time: func() time.Time { return sigPacket.CreationTime }}
-	_, key, err := openpgp.VerifyDetachedSignature(keyring, bytes.NewReader(message), bytes.NewReader(body), cfg)
-	if err != nil {
-		return key, sigPacket, errors.New(describeSignatureError(err))
-	}
-	return key, sigPacket, nil
-}
-
-// describeSignatureError översätter ett fel från signaturkontrollen.
-func describeSignatureError(err error) string {
-	switch {
-	case errors.Is(err, pgperrors.ErrUnknownIssuer):
-		return "signaturen är inte gjord med den förväntade nyckeln"
-	case errors.Is(err, pgperrors.ErrKeyRevoked):
-		return "signeringsnyckeln är återkallad (som röjd, eller före signeringen)"
-	case errors.Is(err, pgperrors.ErrKeyExpired):
-		return "signeringsnyckeln hade gått ut när signaturen skapades"
-	case errors.Is(err, pgperrors.ErrSignatureExpired):
-		return "signaturen hade gått ut"
-	default:
-		return fmt.Sprintf("signaturen är ogiltig, manifestet har ändrats efter signeringen: %v", err)
-	}
 }
 
 // readMultiManifest läser och tolkar manifestet i fsys och kräver

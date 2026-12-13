@@ -6,6 +6,9 @@ import (
 	"testing"
 
 	"github.com/Holatae/docctl/internal/keys"
+
+	"github.com/ProtonMail/go-crypto/openpgp/armor"
+	"github.com/ProtonMail/go-crypto/openpgp/packet"
 )
 
 func TestGenerateKey(t *testing.T) {
@@ -28,6 +31,29 @@ func TestGenerateKey(t *testing.T) {
 	revoke := filepath.Join(dir, ".keys", "testorg_"+shortFP+"_REVOKE.asc")
 	if _, err := os.Stat(revoke); err != nil {
 		t.Fatalf("förväntad återkallningsfil saknas: %s", revoke)
+	}
+
+	// Certifikatet används när nyckeln har förlorats eller röjts och ska
+	// därför göra alla nyckelns signaturer ogiltiga.
+	f, err := os.Open(revoke)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	block, err := armor.Decode(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := packet.Read(block.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, ok := p.(*packet.Signature)
+	if !ok || sig.SigType != packet.SigTypeKeyRevocation {
+		t.Fatalf("återkallningsfilen innehåller inget återkallningscertifikat: %T", p)
+	}
+	if sig.RevocationReason == nil || *sig.RevocationReason != packet.KeyCompromised {
+		t.Errorf("återkallningscertifikatets skäl = %v, förväntade KeyCompromised", sig.RevocationReason)
 	}
 }
 

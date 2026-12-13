@@ -94,7 +94,7 @@ func GenerateKey(projectRoot, orgID, name, label, email string, pin []byte, expi
 	}
 
 	// Generera återkallningscertifikat INNAN privatnyckeln krypteras (Encrypt nollsätter PrivateKey.PrivateKey).
-	if err := entity.RevokeKey(packet.NoReason, "", nil); err != nil {
+	if err := entity.RevokeKey(packet.KeyCompromised, "Nyckeln har förlorats eller röjts", nil); err != nil {
 		return "", fmt.Errorf("kunde inte generera återkallningscertifikat: %w", err)
 	}
 	revSig := entity.Revocations[0]

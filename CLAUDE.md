@@ -138,7 +138,7 @@ Nyckelkontrakt (PDF som binder en nyckel till en person/förening) genereras i `
 ## Verifiering
 
 `pkg/seal/verify.go` (`Verify`, `VerifyDir`, `VerifyZIP`) läser arkivet via `io/fs`, så ZIP-filer verifieras utan uppackning. Resultatet är en `Report`; `Report.OK()` avgör om arkivet godkänns och `Warnings` påverkar inte resultatet. Viktiga regler:
-- Signaturen verifieras med `packet.Config.Time` satt till signaturens skapandetid, så nyckelns utgång/återkallelse bedöms vid signeringen (röjda nycklar underkänns alltid).
+- Signaturen verifieras med `packet.Config.Time` satt till signaturens skapandetid, så nyckelns utgång/återkallelse bedöms vid signeringen. All signaturkontroll går via `checkDetached` (`pkg/seal/policy.go`), som lägger till det go-crypto v1 inte kontrollerar: exakt ett signaturpaket, inga svaga hashar eller nycklar (SHA-1, DSA, RSA < 2048) och hårda återkallelser enligt RFC 9580 (allt utom superseded/retired underkänner alla signaturer). En mjuk återkallelse efter signeringen ger en varning.
 - Utan `TrustedFingerprints`/`Keyring` kontrolleras signaturen mot arkivets egen `PUBLIC_KEY.asc` och rapporten varnar för att signeraren inte är betrodd.
 - Bara `ATTESTATION.md`, `.sig` och `.ots` i roten samt systemfiler står utanför manifestet; allt annat som saknas i manifestet rapporteras.
 - Manifest i det äldre formatet (version 0) kan fortfarande verifieras.

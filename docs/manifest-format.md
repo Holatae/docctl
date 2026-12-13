@@ -159,9 +159,16 @@ förteckningen, och tvärtom.
 `ATTESTATION.md.sig` är en avskild OpenPGP-signatur (RFC 4880 / RFC 9580),
 ASCII-armerad, över de exakta bytesen i `ATTESTATION.md`.
 
+- Filen MÅSTE innehålla exakt ett signaturpaket. En verifierare MÅSTE
+  underkänna filer med flera paket, eftersom det annars är oklart vilken
+  signatur och vilken tid som gäller.
 - Signaturtypen är `0x00` (binärt dokument). Inga radslut normaliseras.
-- docctl använder SHA-256 som hashalgoritm. En verifierare BÖR underkänna
-  SHA-1 och svagare.
+- docctl använder SHA-256 som hashalgoritm. En verifierare MÅSTE underkänna
+  signaturer med MD5, SHA-1, RIPEMD-160 och SHA-224. docctl godtar SHA-256,
+  SHA-384, SHA-512, SHA3-256 och SHA3-512.
+- Nyckeln MÅSTE vara EdDSA (Ed25519, Ed448), ECDSA eller RSA med minst
+  2048 bitar. DSA, ElGamal och mindre RSA-nycklar underkänns. Det gäller
+  både primärnyckeln och en eventuell signeringsundernyckel.
 - Signaturen kan vara gjord med primärnyckeln eller en signeringsundernyckel.
   `signer-fingerprint` anger alltid primärnyckelns fingeravtryck.
 
@@ -183,9 +190,23 @@ fullständiga fingeravtryck MÅSTE jämföras med en betrodd källa, till exempe
 nyckelkontraktet eller föreningens nyckelkatalog.
 
 Nyckelns giltighet (utgångsdatum och återkallelse) SKA bedömas vid
-signaturens skapandetid, inte vid verifieringstillfället. En nyckel som har
-återkallats för att den har röjts (reason `key compromised`) gör alla
-signaturer ogiltiga oavsett tidpunkt.
+signaturens skapandetid, inte vid verifieringstillfället.
+
+Återkallelser av primärnyckeln eller signeringsundernyckeln bedöms enligt
+RFC 9580 avsnitt 5.2.3.31:
+
+- **Mjuka** återkallelser har skälet `key superseded` (1) eller `key retired`
+  (3). De gäller från sin skapandetid. Signaturer skapade före återkallelsen
+  är giltiga.
+- **Hårda** återkallelser är alla andra: `key compromised` (2), `no reason`
+  (0), okända skäl och återkallelser utan skäl. De gör alla nyckelns
+  signaturer ogiltiga oavsett tidpunkt.
+
+Signaturens skapandetid är signerarens eget påstående. Den som har stulit
+en nyckel kan därför datera en signatur till före en mjuk återkallelse. En
+verifierare BÖR varna när en nyckel har återkallats mjukt efter
+signaturens angivna tid, om inte ett tidsbevis (avsnitt 7) visar att
+signaturen fanns före återkallelsen.
 
 ## 7. Tidsstämpel
 
