@@ -20,10 +20,14 @@ type person struct {
 	role   string
 }
 
+// keyCreated är skapandetiden för testpersonernas nycklar. Den ligger före
+// de fasta tiderna i testerna, så att resultatet inte beror på dagens datum.
+var keyCreated = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
 func newPerson(t *testing.T, name, role string) person {
 	t.Helper()
 	e, err := openpgp.NewEntity(name, "", strings.ToLower(strings.Fields(name)[0])+"@example.org",
-		&packet.Config{Algorithm: packet.PubKeyAlgoEdDSA})
+		&packet.Config{Algorithm: packet.PubKeyAlgoEdDSA, Time: func() time.Time { return keyCreated }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -793,5 +797,16 @@ func TestVerifyMultiSignerTimestamps(t *testing.T) {
 	}
 	if !slices.Contains(zipNames(t, zipPath), SignatureTimestampPath(people[0].fp())) {
 		t.Error("ZIP saknar tidsstämpeln")
+	}
+}
+
+func TestPrepareRejectsKeyCreatedAfterPreparation(t *testing.T) {
+	p := newPerson(t, "Anna Andersson", "Mötesordförande")
+	dir := makeDir(t, meetingFiles())
+	before := keyCreated.Add(-time.Hour)
+
+	_, err := Prepare(dir, []SignerSpec{p.spec()}, PrepareOptions{Now: func() time.Time { return before }})
+	if err == nil || !strings.Contains(err.Error(), "skapad") {
+		t.Fatalf("förväntade fel om att nyckeln är skapad i framtiden, fick %v", err)
 	}
 }

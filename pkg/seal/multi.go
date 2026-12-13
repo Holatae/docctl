@@ -765,6 +765,12 @@ func checkSignerKey(e *openpgp.Entity, now time.Time) error {
 	if identity != nil && identity.Revoked(now) {
 		return errors.New("nyckelns identitet är återkallad")
 	}
+	// KeyExpired är sant även för en nyckel som är skapad efter now, och
+	// då finns inget utgångsdatum att visa.
+	if e.PrimaryKey.CreationTime.After(now) {
+		return fmt.Errorf("nyckeln är skapad %s, efter %s. Kontrollera datorns klocka",
+			e.PrimaryKey.CreationTime.Format("2006-01-02 15:04"), now.Format("2006-01-02 15:04"))
+	}
 	if e.PrimaryKey.KeyExpired(selfSig, now) {
 		expiry := e.PrimaryKey.CreationTime.Add(time.Duration(*selfSig.KeyLifetimeSecs) * time.Second)
 		return fmt.Errorf("nyckeln gick ut %s", expiry.Format("2006-01-02"))
