@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/Holatae/docctl/internal/assets"
 	"github.com/Holatae/docctl/internal/keys"
@@ -58,13 +59,22 @@ func keyContractInputs(meta keys.KeyMeta, orgName, orgNumber, keyDirURL string) 
 		{"org_nummer", orgNumber},
 		{"namn", meta.Name},
 		{"etikett", meta.Label},
-		{"email", meta.Email},
+		{"email", orDash(meta.Email)},
 		// Hela fingeravtrycket: ett kort 32-bitars ID går att kollidera.
 		{"fingeravtryck", keys.FormatFingerprint(meta.Fingerprint)},
 		{"skapad", meta.Created.Format("2006-01-02")},
 		{"giltig_till", giltigTill},
 		{"nyckel_katalog", keyDirURL},
 	}
+}
+
+// orDash returnerar "–" för en tom sträng, så att ett tomt fält syns som
+// medvetet tomt i kontraktet.
+func orDash(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return "–"
+	}
+	return s
 }
 
 // GenerateKeyContract skapar ett PDF-nyckelkontrakt för den angivna nyckeln.
