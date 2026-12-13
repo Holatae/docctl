@@ -1,0 +1,3 @@
+# Testarkiven i pkg/seal/testdata/golden är förseglade och får inte få
+# ändrade radslut, annars stämmer hasharna inte längre.
+pkg/seal/testdata/golden/** -text

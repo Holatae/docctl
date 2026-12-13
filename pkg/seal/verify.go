@@ -42,6 +42,9 @@ type VerifyOptions struct {
 	OTS bool
 	// Now är verifieringstiden. nil betyder time.Now.
 	Now func() time.Time
+	// ZIPLimits begränsar vad VerifyZIP godtar. Nollvärden betyder
+	// standardgränserna (DefaultZIPLimits).
+	ZIPLimits ZIPLimits
 }
 
 // TimestampStatus beskriver OpenTimestamps-beviset.
@@ -54,8 +57,11 @@ const (
 	TimestampFailed     TimestampStatus = "kunde inte verifieras"
 )
 
-// Report är resultatet av en verifiering. Arkivet är giltigt om OK
-// returnerar true. Varningar påverkar inte resultatet men ska visas.
+// Report är resultatet av en verifiering. Outcome ger det sammanfattade
+// resultatet med tre utfall och Checks resultatet per kontroll. OK finns kvar
+// för bakåtkompatibilitet: den är sann när arkivet är oförändrat och korrekt
+// signerat, även om signeraren inte är kontrollerad mot en betrodd källa.
+// Varningar påverkar inte resultatet men ska visas.
 type Report struct {
 	// Source är mappen eller ZIP-filen som verifierades.
 	Source string
@@ -101,6 +107,12 @@ type Report struct {
 	// Warnings är förhållanden som inte underkänner arkivet men som
 	// mottagaren bör känna till.
 	Warnings []string
+
+	// Checks är resultatet per kontroll, i en fast ordning. Outcome
+	// sammanfattar dem.
+	Checks []Check
+
+	found findings
 }
 
 // SignerReport är verifieringsresultatet för en signerare i ett arkiv med
@@ -122,10 +134,6 @@ type SignerReport struct {
 func (r *Report) OK() bool {
 	return r.SignatureValid && len(r.Problems) == 0 && len(r.Modified) == 0 &&
 		len(r.Missing) == 0 && len(r.Unexpected) == 0
-}
-
-func (r *Report) problem(format string, args ...any) {
-	r.Problems = append(r.Problems, fmt.Sprintf(format, args...))
 }
 
 func (r *Report) warn(format string, args ...any) {
@@ -184,6 +192,7 @@ func VerifyDir(dir string, opts VerifyOptions) (*Report, error) {
 		return nil, err
 	}
 	verifyTimestamps(r, opts, os.DirFS(dir), func([]string) (string, func(), error) { return dir, func() {}, nil })
+	r.evaluate()
 	return r, nil
 }
 
@@ -195,6 +204,10 @@ func VerifyZIP(zipPath string, opts VerifyOptions) (*Report, error) {
 	}
 	defer func() { _ = zr.Close() }()
 
+	if err := checkZIPLimits(&zr.Reader, opts.ZIPLimits.withDefaults()); err != nil {
+		return nil, err
+	}
+
 	r := &Report{Source: zipPath}
 	// zip.Reader som fs.FS visar inte poster med osäkra namn, så de
 	// kontrolleras här för att inget ska kunna gömmas.
@@ -202,11 +215,11 @@ func VerifyZIP(zipPath string, opts VerifyOptions) (*Report, error) {
 	for _, f := range zr.File {
 		name := strings.TrimSuffix(f.Name, "/")
 		if !fs.ValidPath(name) || strings.Contains(f.Name, `\`) {
-			r.problem("ZIP-arkivet innehåller en post med ogiltigt namn: %q", f.Name)
+			r.fail(CheckIntegrity, "ZIP-arkivet innehåller en post med ogiltigt namn: %q", f.Name)
 			continue
 		}
 		if seen[name] {
-			r.problem("ZIP-arkivet innehåller %s flera gånger", name)
+			r.fail(CheckIntegrity, "ZIP-arkivet innehåller %s flera gånger", name)
 		}
 		seen[name] = true
 	}
@@ -237,6 +250,7 @@ func VerifyZIP(zipPath string, opts VerifyOptions) (*Report, error) {
 		}
 		return tmp, cleanup, nil
 	})
+	r.evaluate()
 	return r, nil
 }
 
@@ -281,14 +295,14 @@ func verifyFS(fsys fs.FS, r *Report, opts VerifyOptions) error {
 	// visa vad som skiljer. Resultatet godkänns ändå inte.
 	m, legacy, err := parseAnyManifest(manifest)
 	if err != nil {
-		r.problem("manifestet kunde inte tolkas: %v", err)
+		r.fail(CheckIntegrity, "manifestet kunde inte tolkas: %v", err)
 		return nil
 	}
 	r.Manifest = m
 	if legacy {
 		r.warn("manifestet har det äldre formatet utan formatversion, metadata och tidszon")
 	} else if r.SignerFingerprint != "" && m.SignerFingerprint != r.SignerFingerprint {
-		r.problem("manifestet anger signeraren %s men signaturen är gjord med %s", m.SignerFingerprint, r.SignerFingerprint)
+		r.fail(CheckSignature, "manifestet anger signeraren %s men signaturen är gjord med %s", m.SignerFingerprint, r.SignerFingerprint)
 	}
 	if !legacy && !r.SignedAt.IsZero() {
 		if d := r.SignedAt.Sub(m.SealedAt); d > time.Hour || d < -time.Hour {
@@ -324,7 +338,7 @@ func verifyMultiFS(fsys fs.FS, r *Report, opts VerifyOptions, manifest []byte) e
 	}
 	m, err := ParseManifest(manifest)
 	if err != nil {
-		r.problem("manifestet kunde inte tolkas: %v", err)
+		r.fail(CheckIntegrity, "manifestet kunde inte tolkas: %v", err)
 		return nil
 	}
 	r.Manifest = m
@@ -347,13 +361,16 @@ func verifyMultiFS(fsys fs.FS, r *Report, opts VerifyOptions, manifest []byte) e
 		switch st.State {
 		case SignerPending:
 			allValid = false
-			r.problem("%s har inte signerat", who)
+			r.missing(CheckRequirements, "%s har inte signerat", who)
 		case SignerInvalid:
 			allValid = false
-			r.problem("signaturen från %s är ogiltig: %s", who, st.Problem)
+			r.fail(st.check, "signaturen från %s är ogiltig: %s", who, st.Problem)
 		case SignerSigned:
 			for _, w := range st.Warnings {
 				r.warn("%s", w)
+			}
+			if st.laterRevocation != "" {
+				r.undetermined(CheckKey, "%s", st.laterRevocation)
 			}
 			if st.SignedAt.After(now().Add(5 * time.Minute)) {
 				r.warn("signaturen från %s är daterad i framtiden (%s)", who, st.SignedAt.Format(time.RFC3339))
@@ -366,7 +383,7 @@ func verifyMultiFS(fsys fs.FS, r *Report, opts VerifyOptions, manifest []byte) e
 			case len(trusted) > 0:
 				sr.Trusted = trusted[entry.Fingerprint]
 				if !sr.Trusted {
-					r.problem("signeraren %s matchar inget av de betrodda fingeravtrycken", who)
+					r.fail(CheckIdentity, "signeraren %s matchar inget av de betrodda fingeravtrycken", who)
 				}
 			case len(opts.Keyring) > 0:
 				sr.Trusted = true
@@ -391,12 +408,12 @@ func verifySignature(r *Report, manifest, sig, pubKey []byte, pubErr error, trus
 	keyring := opts.Keyring
 	if len(keyring) == 0 {
 		if pubErr != nil {
-			r.problem("arkivet saknar %s och ingen betrodd nyckel angavs: %v", PublicKeyName, pubErr)
+			r.missing(CheckSignature, "arkivet saknar %s och ingen betrodd nyckel angavs: %v", PublicKeyName, pubErr)
 			return
 		}
 		el, err := openpgp.ReadArmoredKeyRing(bytes.NewReader(pubKey))
 		if err != nil {
-			r.problem("%s kunde inte läsas: %v", PublicKeyName, err)
+			r.fail(CheckSignature, "%s kunde inte läsas: %v", PublicKeyName, err)
 			return
 		}
 		keyring = el
@@ -427,16 +444,18 @@ func verifySignature(r *Report, manifest, sig, pubKey []byte, pubErr error, trus
 	case err == nil:
 		r.SignatureValid = true
 		if res.LaterRevocation != nil {
-			r.warn("%s", laterRevocationWarning("signeraren", res))
+			w := laterRevocationWarning("signeraren", res)
+			r.warn("%s", w)
+			r.undetermined(CheckKey, "%s", w)
 		}
 	case errors.Is(err, pgperrors.ErrUnknownIssuer):
 		if len(opts.Keyring) > 0 {
-			r.problem("signaturen är inte gjord med någon av de betrodda nycklarna")
+			r.fail(CheckSignature, "signaturen är inte gjord med någon av de betrodda nycklarna")
 		} else {
-			r.problem("signaturen är inte gjord med nyckeln i %s", PublicKeyName)
+			r.fail(CheckSignature, "signaturen är inte gjord med nyckeln i %s", PublicKeyName)
 		}
 	default:
-		r.problem("%s", describeSignatureError(err))
+		r.fail(signatureErrorCheck(err), "%s", describeSignatureError(err))
 	}
 
 	if r.SignerFingerprint == "" {
@@ -446,7 +465,7 @@ func verifySignature(r *Report, manifest, sig, pubKey []byte, pubErr error, trus
 	case len(trusted) > 0:
 		r.Trusted = trusted[r.SignerFingerprint]
 		if !r.Trusted {
-			r.problem("signeraren %s matchar inget av de betrodda fingeravtrycken", r.SignerFingerprint)
+			r.fail(CheckIdentity, "signeraren %s matchar inget av de betrodda fingeravtrycken", r.SignerFingerprint)
 		}
 	case len(opts.Keyring) > 0:
 		r.Trusted = true
@@ -522,7 +541,7 @@ func checkFiles(fsys fs.FS, r *Report, m *Manifest) {
 	onDisk := map[string]string{} // NFC-sökväg → namn i fsys
 	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			r.problem("kunde inte läsa %s: %v", p, err)
+			r.fail(CheckIntegrity, "kunde inte läsa %s: %v", p, err)
 			if d != nil && d.IsDir() {
 				return fs.SkipDir
 			}
@@ -556,22 +575,22 @@ func checkFiles(fsys fs.FS, r *Report, m *Manifest) {
 			}
 		}
 		if d.Type()&fs.ModeSymlink != 0 {
-			r.problem("arkivet innehåller en symbolisk länk: %s", rel)
+			r.fail(CheckIntegrity, "arkivet innehåller en symbolisk länk: %s", rel)
 			return nil
 		}
 		if !d.Type().IsRegular() {
-			r.problem("arkivet innehåller en fil som inte är en vanlig fil: %s", rel)
+			r.fail(CheckIntegrity, "arkivet innehåller en fil som inte är en vanlig fil: %s", rel)
 			return nil
 		}
 		if _, dup := onDisk[rel]; dup {
-			r.problem("arkivet innehåller flera filer som heter %s efter Unicode-normalisering", rel)
+			r.fail(CheckIntegrity, "arkivet innehåller flera filer som heter %s efter Unicode-normalisering", rel)
 			return nil
 		}
 		onDisk[rel] = p
 		return nil
 	})
 	if err != nil {
-		r.problem("kunde inte gå igenom arkivet: %v", err)
+		r.fail(CheckIntegrity, "kunde inte gå igenom arkivet: %v", err)
 	}
 
 	inManifest := map[string]bool{}
@@ -585,7 +604,7 @@ func checkFiles(fsys fs.FS, r *Report, m *Manifest) {
 		}
 		sum, err := hashFS(fsys, name)
 		if err != nil {
-			r.problem("kunde inte läsa %s: %v", f.Path, err)
+			r.fail(CheckIntegrity, "kunde inte läsa %s: %v", f.Path, err)
 			continue
 		}
 		if sum != f.SHA256 {
@@ -603,11 +622,11 @@ func checkFiles(fsys fs.FS, r *Report, m *Manifest) {
 	if multi {
 		for _, s := range m.Signers {
 			if !inManifest[KeyPath(s.Fingerprint)] {
-				r.problem("manifestet omfattar inte %s", KeyPath(s.Fingerprint))
+				r.fail(CheckIntegrity, "manifestet omfattar inte %s", KeyPath(s.Fingerprint))
 			}
 		}
 	} else if !inManifest[PublicKeyName] {
-		r.problem("manifestet omfattar inte %s", PublicKeyName)
+		r.fail(CheckIntegrity, "manifestet omfattar inte %s", PublicKeyName)
 	}
 }
 

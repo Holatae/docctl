@@ -1,0 +1,70 @@
+[
+  {
+    "path": "v0-aldre-format",
+    "description": "Manifest i det äldre formatet utan formatversion (före docctl-format 1)",
+    "trusted": [
+      "B45B67818018218AC5A689EAA15BE32DEB2C51A0"
+    ],
+    "ok": true,
+    "outcome": "godkänd",
+    "files_ok": 5,
+    "format_version": 0
+  },
+  {
+    "path": "v1-arkivpaket.zip",
+    "description": "Formatversion 1 som ZIP-arkivpaket",
+    "trusted": [
+      "B45B67818018218AC5A689EAA15BE32DEB2C51A0"
+    ],
+    "ok": true,
+    "outcome": "godkänd",
+    "files_ok": 5,
+    "format_version": 1
+  },
+  {
+    "path": "v1-en-signerare",
+    "description": "Formatversion 1, signerad med go-crypto (Ed25519)",
+    "trusted": [
+      "B45B67818018218AC5A689EAA15BE32DEB2C51A0"
+    ],
+    "ok": true,
+    "outcome": "godkänd",
+    "files_ok": 5,
+    "format_version": 1
+  },
+  {
+    "path": "v1-gnupg",
+    "description": "Formatversion 1, signerad med GnuPG via GPGSigner",
+    "trusted": [
+      "2E5F12BA9BDD43C3620401CA3BB2F5A7D5D29B77"
+    ],
+    "ok": true,
+    "outcome": "godkänd",
+    "files_ok": 5,
+    "format_version": 1
+  },
+  {
+    "path": "v2-alla-har-signerat",
+    "description": "Formatversion 2 med två signerare som båda har signerat",
+    "trusted": [
+      "9A49BB5DCE342A69A5CAB68CC48DA990ADA97538",
+      "82145E997DA547D70D73135C8CFB43BF64955669"
+    ],
+    "ok": true,
+    "outcome": "godkänd",
+    "files_ok": 6,
+    "format_version": 2
+  },
+  {
+    "path": "v2-en-saknas",
+    "description": "Formatversion 2 där den andra signeraren inte har signerat",
+    "trusted": [
+      "9A49BB5DCE342A69A5CAB68CC48DA990ADA97538",
+      "82145E997DA547D70D73135C8CFB43BF64955669"
+    ],
+    "ok": false,
+    "outcome": "kan inte fastställas",
+    "files_ok": 6,
+    "format_version": 2
+  }
+]

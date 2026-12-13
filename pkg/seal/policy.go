@@ -149,15 +149,35 @@ func checkKeyAlgorithm(pk *packet.PublicKey) error {
 	case packet.PubKeyAlgoRSA, packet.PubKeyAlgoRSASignOnly:
 		bits, err := pk.BitLength()
 		if err != nil {
-			return fmt.Errorf("kunde inte läsa storleken på RSA-nyckeln %X: %w", pk.Fingerprint, err)
+			return keyError{fmt.Errorf("kunde inte läsa storleken på RSA-nyckeln %X: %w", pk.Fingerprint, err)}
 		}
 		if bits < minRSABits {
-			return fmt.Errorf("%w: RSA-nyckeln %X har %d bitar, minst %d krävs", errWeakAlgorithm, pk.Fingerprint, bits, minRSABits)
+			return keyError{fmt.Errorf("%w: RSA-nyckeln %X har %d bitar, minst %d krävs", errWeakAlgorithm, pk.Fingerprint, bits, minRSABits)}
 		}
 		return nil
 	default:
-		return fmt.Errorf("%w: nyckelalgoritmen %d godtas inte", errWeakAlgorithm, pk.PubKeyAlgo)
+		return keyError{fmt.Errorf("%w: nyckelalgoritmen %d godtas inte", errWeakAlgorithm, pk.PubKeyAlgo)}
 	}
+}
+
+// keyError markerar ett fel som gäller nyckeln och inte själva signaturen.
+type keyError struct{ error }
+
+func (e keyError) Unwrap() error { return e.error }
+
+// signatureErrorCheck returnerar kontrollen som ett fel från checkDetached
+// underkänner: nyckelns giltighet om felet gäller nyckeln (återkallad,
+// utgången eller svag), annars signaturen.
+func signatureErrorCheck(err error) CheckID {
+	var ke keyError
+	switch {
+	case errors.As(err, &ke),
+		errors.Is(err, errHardRevoked),
+		errors.Is(err, pgperrors.ErrKeyRevoked),
+		errors.Is(err, pgperrors.ErrKeyExpired):
+		return CheckKey
+	}
+	return CheckSignature
 }
 
 // isHardRevocation rapporterar om en återkallelse gör alla nyckelns

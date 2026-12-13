@@ -146,6 +146,11 @@ settings:
 #   --fingerprint   Betrott fullständigt fingeravtryck (kan upprepas)
 #   --keyring       Fil med betrodda publika nycklar
 #   --no-ots        Hoppa över kontrollen av OpenTimestamps-stämpeln
+#   --no-zip-limits Stäng av säkerhetsgränserna för ZIP-arkiv (högst 10 000
+#                   filer, 8 GiB okomprimerat och 200 gångers komprimering)
+#   --strict        Exit-kod 1 om resultatet inte är godkänt, även när det
+#                   bara inte kan fastställas (t.ex. utan betrodd nyckel)
+# Varje kontroll ger godkänd, underkänd eller kan inte fastställas.
 
 # Skapa en ny förening
 ./docctl org add [id] [namn] [organisationsnummer]
