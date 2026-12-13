@@ -352,6 +352,9 @@ func verifyMultiFS(fsys fs.FS, r *Report, opts VerifyOptions, manifest []byte) e
 			allValid = false
 			r.problem("signaturen från %s är ogiltig: %s", who, st.Problem)
 		case SignerSigned:
+			for _, w := range st.Warnings {
+				r.warn("%s", w)
+			}
 			if st.SignedAt.After(now().Add(5 * time.Minute)) {
 				r.warn("signaturen från %s är daterad i framtiden (%s)", who, st.SignedAt.Format(time.RFC3339))
 			}
@@ -399,33 +402,23 @@ func verifySignature(r *Report, manifest, sig, pubKey []byte, pubErr error, trus
 		keyring = el
 	}
 
-	sigPacket, err := readSignaturePacket(sig)
-	if err != nil {
-		r.problem("signaturen kunde inte läsas: %v", err)
-		return
+	res, err := checkDetached(keyring, manifest, sig)
+	if res.Sig != nil {
+		r.SignedAt = res.Sig.CreationTime
+		if res.Sig.SigType != packet.SigTypeBinary {
+			r.warn("signaturen är inte av binär typ (0x00) utan 0x%02x", uint8(res.Sig.SigType))
+		}
+		now := time.Now
+		if opts.Now != nil {
+			now = opts.Now
+		}
+		if r.SignedAt.After(now().Add(5 * time.Minute)) {
+			r.warn("signaturen är daterad i framtiden (%s)", r.SignedAt.Format(time.RFC3339))
+		}
 	}
-	r.SignedAt = sigPacket.CreationTime
-	if sigPacket.SigType != packet.SigTypeBinary {
-		r.warn("signaturen är inte av binär typ (0x00) utan 0x%02x", uint8(sigPacket.SigType))
-	}
-	now := time.Now
-	if opts.Now != nil {
-		now = opts.Now
-	}
-	if r.SignedAt.After(now().Add(5 * time.Minute)) {
-		r.warn("signaturen är daterad i framtiden (%s)", r.SignedAt.Format(time.RFC3339))
-	}
-
-	body, err := dearmorSignature(sig)
-	if err != nil {
-		r.problem("signaturen kunde inte läsas: %v", err)
-		return
-	}
-	cfg := &packet.Config{Time: func() time.Time { return sigPacket.CreationTime }}
-	_, signer, err := openpgp.VerifyDetachedSignature(keyring, bytes.NewReader(manifest), bytes.NewReader(body), cfg)
-	if signer != nil {
-		r.SignerFingerprint = strings.ToUpper(hex.EncodeToString(signer.PrimaryKey.Fingerprint))
-		for name := range signer.Identities {
+	if res.Key != nil {
+		r.SignerFingerprint = fingerprintOf(res.Key)
+		for name := range res.Key.Identities {
 			r.SignerIdentities = append(r.SignerIdentities, name)
 		}
 		sort.Strings(r.SignerIdentities)
@@ -433,20 +426,17 @@ func verifySignature(r *Report, manifest, sig, pubKey []byte, pubErr error, trus
 	switch {
 	case err == nil:
 		r.SignatureValid = true
+		if res.LaterRevocation != nil {
+			r.warn("%s", laterRevocationWarning("signeraren", res))
+		}
 	case errors.Is(err, pgperrors.ErrUnknownIssuer):
 		if len(opts.Keyring) > 0 {
 			r.problem("signaturen är inte gjord med någon av de betrodda nycklarna")
 		} else {
 			r.problem("signaturen är inte gjord med nyckeln i %s", PublicKeyName)
 		}
-	case errors.Is(err, pgperrors.ErrKeyRevoked):
-		r.problem("signeringsnyckeln är återkallad (som röjd, eller före signeringen)")
-	case errors.Is(err, pgperrors.ErrKeyExpired):
-		r.problem("signeringsnyckeln hade gått ut när signaturen skapades")
-	case errors.Is(err, pgperrors.ErrSignatureExpired):
-		r.problem("signaturen hade gått ut")
 	default:
-		r.problem("signaturen är ogiltig, manifestet har ändrats efter signeringen: %v", err)
+		r.problem("%s", describeSignatureError(err))
 	}
 
 	if r.SignerFingerprint == "" {
@@ -484,22 +474,6 @@ func dearmorSignature(sig []byte) ([]byte, error) {
 		return nil, fmt.Errorf("oväntad armor-typ %q", block.Type)
 	}
 	return io.ReadAll(block.Body)
-}
-
-func readSignaturePacket(sig []byte) (*packet.Signature, error) {
-	body, err := dearmorSignature(sig)
-	if err != nil {
-		return nil, err
-	}
-	p, err := packet.Read(bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	s, ok := p.(*packet.Signature)
-	if !ok {
-		return nil, errors.New("filen innehåller ingen signatur")
-	}
-	return s, nil
 }
 
 var legacyLineRe = regexp.MustCompile("^- `([^`]+)` \\(SHA-256: `([0-9a-f]{64})`\\)$")
