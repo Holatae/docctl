@@ -46,6 +46,8 @@ rekommendation.
 | B17 | Vem förvarar organisationens primärnyckel? | Två personer, och någon annan än serveradministratören |
 | B18 | Vilka personuppgifter får registret innehålla? | Fingeravtryck, pseudonymt ID och status. Namn bara med samtycke. Kräver juridisk bedömning |
 | B19 | Ska registret och organisationens fingeravtryck publiceras på en webbplats som organisationen styr, oberoende av docctl-servern? | Ja. Det är ett krav för att verifieringen ska vara oberoende |
+| B20 | ~~Ska ett webbläsartillägg för signering byggas?~~ | **Beslutat:** nej. Formatet lämnas öppet för andra signaturmetoder (05 §5.2.1) |
+| B21 | Om BankID eller liknande införs: får personnummer förekomma i arkiverade signaturer? | Avgör innan en sådan metod byggs. Det kan inte ändras i efterhand |
 
 ## Juridiska utredningar (parallellt, extern kompetens)
 
@@ -64,9 +66,9 @@ rekommendation.
   **Bekräftat.** Se dimensioneringen i 03 §3.6.
 - Undertecknarna kan installera ett program (`docctl`) på sin dator.
   **Bekräftat.** En lösning i webbläsaren är önskvärd om den går att göra
-  säker. Se 08 §8.4b: signering med WASM från servern avråds fortfarande,
-  inget befintligt OpenPGP-tillägg passar, och ett eget docctl-tillägg är
-  möjligt men läggs i etapp 5.
+  säker. Webbläsartillägg är avfärdade (B20), och signering med WASM från
+  servern avråds. Formatet lämnas i stället öppet för andra
+  signaturmetoder, till exempel BankID (05 §5.2.1).
 
 ## Antaganden som bör bekräftas
 

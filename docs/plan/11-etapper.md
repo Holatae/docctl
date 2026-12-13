@@ -84,8 +84,9 @@ punkt nedan är tänkt som ett eller några GitHub-issues och en PR mot `dev`.
 - v6-nycklar och postkvantsignaturer när GnuPG och go-crypto har stabilt
   stöd.
 - Deep-link-hanterare (`docctl://`) per operativsystem.
-- Eget webbläsartillägg med `pkg/seal` som WASM, om installationen av
-  `docctl` visar sig vara ett hinder (08 §8.4b).
+- Utreda andra signaturmetoder, i första hand BankID och på sikt EU:s
+  identitetsplånbok (05 §5.2.1): avtal, kostnad, personnummer i arkiven,
+  långtidsverifiering.
 - Engelsk översättning av gränssnittet.
 
 ## Förbereds arkitekturmässigt redan nu (men byggs inte)
@@ -98,7 +99,7 @@ punkt nedan är tänkt som ett eller några GitHub-issues och en PR mot `dev`.
 | Fingeravtryck med 64 tecken (v6) | Stöds redan |
 | `org/`-mappen i paketet | En rad i specen |
 | Krav på ärenden som en tabell med typ | Två typer i stället för hårdkodad logik |
-| `pkg/seal` utan `os/exec` och filsystem i bygg- och signeringsfunktionerna | Möjliggör WASM för ett eventuellt tillägg. Kostar bara disciplin |
+| Signerare som `<metod>:<id>` och regeln att okänd metod ger *Kan inte fastställas* | Ett prefix och en mening i specen. Gör att BankID eller liknande kan läggas till utan ny formatversion |
 
 ## Vi avstår från
 
@@ -115,5 +116,6 @@ punkt nedan är tänkt som ett eller några GitHub-issues och en PR mot `dev`.
 | Arbetsflödesmotor, BPMN, sekventiella godkännandekedjor | "Alla" och "minst N" täcker föreningars behov |
 | Redigering eller samarbete i dokument i webbläsaren | Utanför syftet. Handlingarna skapas i andra verktyg |
 | Integration med operativsystemets nyckellager | Ger inget säkerhetsvärde för OpenPGP (08 §8.3) |
+| Webbläsartillägg för signering | Separat distributionsspår och nyckellagring i webbläsaren (08 §8.4b) |
 | Påståenden om att systemet ger kvalificerade underskrifter (QES) | Det gör det inte |
 | Dashboards och statistik | Avvisas i principerna för gränssnittet |

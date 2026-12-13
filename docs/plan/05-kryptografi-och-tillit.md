@@ -138,10 +138,10 @@ paket/
 └── attesteringar/
     ├── 2026-05-05-justering/
     │   ├── ATTESTATION.md            typ, text, manifest-sha256, signerare, policy-sha256
-    │   └── signaturer/<FP>.sig (+ .sig.ots)
+    │   └── signaturer/openpgp-<FP>.sig (+ .sig.ots)
     └── 2031-02-10-arkiv/
         ├── ATTESTATION.md            hänvisar även till tidigare attesteringars sha256
-        └── signaturer/<FP>.sig (+ .sig.ots)
+        └── signaturer/openpgp-<FP>.sig (+ .sig.ots)
 ```
 
 **`MANIFEST.md`** har samma uppbyggnad som i dag (metadata och `sha256sums`)
@@ -168,8 +168,8 @@ organization-fingerprint: ABCD…            (valfri)
 ```
 
 ```docctl-signers
-B45B…51A0  Mötesordförande  Anna Andersson
-4D11…EA4A  Justerare  Bertil Berg
+openpgp:B45B…51A0  Mötesordförande  Anna Andersson
+openpgp:4D11…EA4A  Justerare  Bertil Berg
 ```
 ````
 
@@ -177,6 +177,10 @@ B45B…51A0  Mötesordförande  Anna Andersson
   manifestets hash och därmed transitivt varje fils hash.
 - Signerarlistan anger vilka som *förväntas* signera. Kravet på att alla
   måste signera kontrolleras som i v2.
+- Varje signerare anges som `<metod>:<identifierare>`. I v3 finns bara
+  metoden `openpgp`, och identifieraren är det fullständiga
+  fingeravtrycket. Prefixet gör att andra signaturmetoder kan läggas till
+  senare utan en ny formatversion (§5.2.1).
 - `attestation-type` är en kontrollerad lista: `avtal`, `godkännande`,
   `justering`, `fastställande`, `arkivattestering`, `bestyrkande`,
   `mottagning` och `organisationsstämpel`. Okända typer visas som text men
@@ -208,6 +212,39 @@ filens bytes, med samma regler för kodning som i dag (UTF-8, LF, ingen CR).
 
 Det är en grundläggande begränsning att den som bara har ett paket inte kan
 veta att det fanns *fler* attesteringar. Underlaget ska inte lova mer än så.
+
+### 5.2.1 Öppet för andra signaturmetoder (till exempel BankID)
+
+Konstruktionen *attestering → avskild signatur över attesteringens bytes →
+OTS över signaturen* förutsätter egentligen inte OpenPGP. Varje metod som
+kan skriva under en godtycklig byte-sträng, eller en hash av den, passar
+in. Formatet lämnas därför öppet, men bara med det minsta som krävs:
+
+- Signerare anges som `<metod>:<id>` (ovan).
+- Signaturfiler heter `signaturer/<metod>-<id>.<ändelse>`, till exempel
+  `openpgp-<FP>.sig`. Tidsbeviset är alltid `<signaturfil>.ots`, eftersom
+  OTS fungerar på alla bytes.
+- **En verifierare som inte känner till en metod ger *Kan inte
+  fastställas*, aldrig *Godkänd*.** Specen kräver det uttryckligen.
+- I koden byggs **ingen** abstraktion för flera metoder förrän en andra
+  metod faktiskt införs. Det som förbereds är bara formatet.
+
+**BankID (och Freja eID) som exempel, och vad det skulle innebära:**
+
+| Fråga | Bedömning |
+|---|---|
+| Teknik | BankID:s signeringsflöde skriver under en synlig text (`userVisibleData`) och dold data (`userNonVisibleData`). Attesteringens SHA-256 läggs i den dolda datan och titel plus intygandetext i den synliga. Resultatet är en XML-signatur med bankens certifikatkedja och ett OCSP-svar från signeringstillfället. Den sparas som `signaturer/bankid-<id>.xml` och stämplas med OTS som vilken signatur som helst |
+| Servern kan inte förfalska | Stämmer. Nyckeln finns hos banken och användaren godkänner i BankID-appen. Principen att servern inte kan skapa en personlig underskrift håller |
+| WYSIWYS | **Sämre** än med den lokala klienten. Användaren ser bara den text servern skickar och kan inte kontrollera hashen i den dolda datan. En komprometterad server kan visa titeln på dokument A men låta signera hashen för B. Det upptäcks i efterhand vid verifiering men inte när användaren signerar |
+| Identitet | Kommer från banken och inte från organisationens nyckelbekräftelse. Kontrollen "verifierad identitet" blir *godkänd via BankID-utfärdare*. Det är starkare identifiering än organisationens egen, men det gör organisationen beroende av en extern identitetsleverantör, vilket principerna ville undvika. Därför bara som tillval |
+| Långtidsverifiering | Kräver att certifikatkedjan och OCSP-svaret sparas i paketet, och att någon kan tolka XML-signaturen om 20 år. Det är svårare än OpenPGP, men OTS ger fortfarande tidsförankringen |
+| Personuppgifter | BankID-signaturen innehåller **personnummer**, och det kan inte tas bort ur en signerad fil. Det krockar med 05 §5.5 och GDPR. Här behövs ett tydligt beslut |
+| Avtal och kostnad | Kräver ett avtal som förlitande part med en bank eller en mellanhand och en löpande avgift. Det finns ett krav på organisationsnummer. Det behöver utredas |
+| Krav på servern | Flödet drivs av servern (anrop till BankID:s API med klientcertifikat). Det fungerar bara i organisationsläge, inte lokalt |
+
+Samma resonemang gäller EU:s digitala identitetsplånbok (eIDAS 2). Den
+kan på sikt ge kvalificerade underskrifter via en fjärrsignaturtjänst.
+Den skulle då bli ytterligare en metod med samma struktur.
 
 ## 5.3 Personliga nycklar och registrering
 
