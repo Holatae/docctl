@@ -86,16 +86,33 @@ körs i en transaktion vid start. Inget migreringsramverk behövs.
 
 ## 3.5 Lokalt läge (`docctl ui`)
 
-**Ingen databas.** Det lokala läget arbetar mot filer:
+**Samma lagring som servern, med en användare.** Beslut (12, B10): det
+lokala läget använder också SQLite och blob-lagret via `internal/store`.
+Databas och blobbar ligger i `os.UserDataDir()`-motsvarigheten
+(`$XDG_DATA_HOME/docctl`, `~/Library/Application Support/docctl`,
+`%AppData%\docctl`). Därmed finns *en* kodväg för handlingar, versioner,
+attesteringar och verifiering i båda lägena. Skillnaden ligger i
+`internal/web` och i konfigurationen:
 
-- valda mappar (arbetsutrymmen och arkivmappar) och ZIP-arkiv
-- det personliga nyckelförrådet (`os.UserConfigDir()/docctl/`)
-- den lokala katalogen över betrodda publika nycklar
+| | Lokalt läge | Organisationsläge |
+|---|---|---|
+| Konton och inloggning | Inga. Engångstoken per start (nedan) | Konton, sessioner, 2FA |
+| Roller | Användaren är allt | Administratör, handläggare, läsare |
+| Personer och nyckelregister | Bara den egna personen och betrodda publika nycklar | Fullt register |
+| Ärenden | Lokala attesteringar med flera signerare (som v2 i dag) | Ärenden med tilldelning |
+| Organisationsfunktioner | Dolda | Synliga för behöriga |
+
+Utöver databasen arbetar det lokala läget mot:
+
+- det personliga nyckelförrådet (`os.UserConfigDir()/docctl/keys/`). Privata
+  nycklar ligger **inte** i databasen, så att en säkerhetskopia av
+  databasen aldrig innehåller dem
+- befintliga arbetsutrymmen och arkivmappar, som kan *öppnas* (visas och
+  verifieras på plats) eller *importeras* (läggs i blob-lagret som
+  handlingar, se 09 §9.5)
 - kopplingar till organisationsservrar, med en token per server (se 08)
 
-Det gör läget enkelt och låter `docctl ui` fungera som den lokala
-signeringsklienten (se 08). Funktioner som kräver ärenden, användare eller
-historik finns bara mot en organisationsserver.
+`docctl ui` är därmed också den lokala signeringsklienten (se 08).
 
 **Säkerhet i den lokala webbservern:**
 
@@ -141,6 +158,17 @@ historik finns bara mot en organisationsserver.
     görs inte nu.
 - **Bakgrundsjobb:** en goroutine med en tabell `jobs` i SQLite (OTS-stämpling,
   OTS-uppgradering, verifiering av nya signaturer). Ingen kö-tjänst.
+- **Dimensionering:** Målet är en liten VPS (cirka 2 GB RAM, 20 GB lagring).
+  Det räcker med god marginal, eftersom servern är en Go-process utan Node,
+  Python eller en separat databastjänst. Förväntad minnesanvändning i vila
+  är några tiotal MB. Det som kräver uppmärksamhet:
+  - uppladdningar och hashning strömmas och läses aldrig in helt i minnet
+  - en konfigurerbar största filstorlek (standard 100 MB) och en
+    varning när disken är 80 % full
+  - blobbar dedupliceras automatiskt eftersom de är innehållsadresserade
+  - SQLite med `WAL` och en enda skrivande anslutning
+  - säkerhetskopior ska skrivas till en annan disk eller värd, inte
+    samma 20 GB
 - **Container:** en distroless- eller scratch-image med binären, `USER` utan
   root och datakatalogen som volym. OTS i Go gör att inga andra program
   behövs.

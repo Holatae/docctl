@@ -2,6 +2,11 @@
 
 ## 4.1 Princip: bevis i filer, arbetsläge i databasen
 
+Samma modell används i lokalt läge och organisationsläge (03 §3.5). I
+lokalt läge är tabellerna för konton, sessioner och behörigheter tomma,
+och personregistret innehåller bara användaren själv och personer vars
+publika nycklar användaren litar på.
+
 | Lagras i | Innehåll | Krav |
 |---|---|---|
 | **Blob-lager** (filer, innehållsadresserade) | Dokumentfiler, manifest, attesteringar, signaturer, OTS-bevis, publika nycklar, nyckelbekräftelser, policyer | Skrivs en gång och ändras aldrig. Sökvägen är `blobs/sha256/ab/cd/<hash>` |

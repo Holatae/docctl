@@ -9,7 +9,7 @@ Bedömning per förslag: **Lämpligt**, **Lämpligt med ändring**, **Avråds** 
 |---|---|
 | Fokus på signering och arkivering av befintliga handlingar | **Lämpligt.** Bygg-pipelinen (pandoc, Typst, LibreOffice) står för de tyngsta externa beroendena. Den behålls men ska inte vara ett krav för servern |
 | Principerna (få beroenden, självhostat, nyckelkontroll, oberoende verifiering, öppna format) | **Lämpligt.** De stämmer med dagens design och används som avgörande kriterier i resten av underlaget |
-| Både enskilda användare och organisationer | **Lämpligt med ändring.** Lokalt läge och organisationsläge ska dela kryptografi och format, men inte lagring. Lokalt läge behöver ingen databas (se 03) |
+| Både enskilda användare och organisationer | **Lämpligt.** Lokalt läge och organisationsläge delar kryptografi, format och lagring (SQLite). Skillnaden är autentisering och vilka funktioner som visas (se 03 §3.5) |
 
 ## 2.2 Teknikstack
 

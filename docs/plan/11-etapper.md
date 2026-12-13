@@ -37,17 +37,20 @@ punkt nedan är tänkt som ett eller några GitHub-issues och en PR mot `dev`.
 
 1. `web/` (Vite, React, TS och Astryx) med platshållaren för embed, och
    frontend-CI.
-2. `internal/web` för lokalt läge: säkerhetsmodellen i 03 §3.5.
-3. Vyer: Verifiera (dra in arkiv), Inställningar → Nycklar och betrodda
-   nycklar, Handlingar (valda mappar: visa arkiv, försegla, attestera,
-   signera).
-4. Prototyp av dokumentvyn som beslutsunderlag för Astryx (12).
+2. `internal/store`: schema, migreringar, blob-lager, `backup` och `fsck`.
+   Lagringen byggs här eftersom det lokala läget också använder SQLite
+   (12, B10).
+3. `internal/web` för lokalt läge: säkerhetsmodellen i 03 §3.5.
+4. Vyer: Verifiera (dra in arkiv), Inställningar → Nycklar och betrodda
+   nycklar, Handlingar (importera eller öppna arkiv och arbetsutrymmen,
+   versioner, attestera, signera lokalt med flera signerare).
+5. Prototyp av dokumentvyn som beslutsunderlag för Astryx (12).
 
 **Första användbara version för enskilda användare efter etapp 2.**
 
 ## Etapp 3: organisationsläge, MVP (`docctl serve`)
 
-1. `internal/store`: schema, migreringar, blob-lager, `backup`, `fsck`.
+1. Utöka `internal/store` med tabellerna för organisationsläget.
 2. Konton, sessioner, TOTP, inbjudningar, avaktivering och tre roller.
 3. Personer och nyckelregistrering: uppladdning av registreringsuttalande
    och markering "ID kontrollerad" (bekräftelsen signeras i etapp 4).
@@ -81,6 +84,8 @@ punkt nedan är tänkt som ett eller några GitHub-issues och en PR mot `dev`.
 - v6-nycklar och postkvantsignaturer när GnuPG och go-crypto har stabilt
   stöd.
 - Deep-link-hanterare (`docctl://`) per operativsystem.
+- Eget webbläsartillägg med `pkg/seal` som WASM, om installationen av
+  `docctl` visar sig vara ett hinder (08 §8.4b).
 - Engelsk översättning av gränssnittet.
 
 ## Förbereds arkitekturmässigt redan nu (men byggs inte)
@@ -93,6 +98,7 @@ punkt nedan är tänkt som ett eller några GitHub-issues och en PR mot `dev`.
 | Fingeravtryck med 64 tecken (v6) | Stöds redan |
 | `org/`-mappen i paketet | En rad i specen |
 | Krav på ärenden som en tabell med typ | Två typer i stället för hårdkodad logik |
+| `pkg/seal` utan `os/exec` och filsystem i bygg- och signeringsfunktionerna | Möjliggör WASM för ett eventuellt tillägg. Kostar bara disciplin |
 
 ## Vi avstår från
 

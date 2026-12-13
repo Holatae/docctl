@@ -51,7 +51,7 @@ signering, attestering och långtidsarkivering, med ett lokalt läge
    - `net/http` i stället för Gin
    - tre roller i stället för fem
    - fyra vyer i stället för fem
-   - inget SQLite i lokalt läge
+   - samma SQLite-lagring i lokalt läge och organisationsläge, en kodväg
 7. **Juridiskt** kan systemet närma sig kraven för avancerad elektronisk
    underskrift (eIDAS art. 26), men det är ingen kvalificerad underskrift.
    Flera frågor behöver utredas av någon med juridisk kompetens.

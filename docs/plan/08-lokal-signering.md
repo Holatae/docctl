@@ -50,6 +50,61 @@ kräva ett annat signaturformat. Det avråds.
 ("konto X bekräftade mottagning vid tid T") räcker. Det kräver då ingen
 personlig nyckel alls.
 
+### WebAssembly ändrar inte problemet
+
+Om `pkg/seal` kompileras till WebAssembly återanvänds kryptokoden, vilket
+är bra. Men en WASM-modul som laddas från organisationens server är
+precis lika beroende av servern som JavaScript. Servern kan leverera en
+annan modul. Problemet ligger i **vem som levererar koden**, inte i vilket
+språk den är skriven i.
+
+## 8.4b Alternativ D: webbläsartillägg
+
+Ett tillägg distribueras via Chrome Web Store, Firefox Add-ons och
+liknande, **oberoende av organisationens server**. Koden kan inte bytas ut
+av en komprometterad server. Det är den egenskap som saknas i alternativ C.
+
+**Befintliga OpenPGP-tillägg.** Mailvelope är det mest etablerade. Dess
+klient-API (`window.mailvelope`) är byggt för e-post: krypterade
+formulär, editor- och visningscontainrar och nyckelringar. Jag har inte
+hittat någon metod för att skapa en **avskild signatur över exakta bytes i
+en fil**, och tillägget känner inte till docctl:s manifest. Det skulle
+alltså varken kunna kontrollera hasharna eller visa attesteringstexten på
+ett sätt vi kan lita på. FlowCrypt och liknande är också inriktade på
+e-post. **Inget befintligt tillägg passar.** Det här bör kontrolleras en
+gång till mot Mailvelopes fullständiga API-referens innan frågan stängs.
+
+**Ett eget docctl-tillägg** skulle kunna fungera:
+- Tillägget kör `pkg/seal` kompilerat till WebAssembly. Det är samma kod
+  som CLI:t, alltså ingen ny kryptoimplementation.
+- Den privata nyckeln lagras krypterad (Argon2) i tilläggets lagring och
+  kan importeras eller exporteras som samma fil som docctl använder.
+- Signeringen visas i tilläggets egen sida (en `chrome-extension://`-origin),
+  inte i serverns sida. Där visas attesteringstexten och hasharnas status.
+  Servern kan be tillägget att signera ett ärende men kan varken se eller
+  styra det som visas.
+- Tillägget hämtar själv filerna från servern, hashar dem och signerar.
+  Flödet är detsamma som för klienten i §8.5.
+
+| För | Emot |
+|---|---|
+| Ingen installation utöver ett klick i webbläsaren | Tre eller fyra butiker med granskning, publiceringsnycklar och regler som ändras (Manifest V3). Safari kräver en macOS-app och Xcode |
+| Koden kommer inte från organisationens server | Tilläggsutvecklarens konto i butiken blir en ny del av leveranskedjan |
+| Återanvänder `pkg/seal` via WASM | Ingen åtkomst till hårdvarunycklar eller gpg-agent utan *native messaging*, och då krävs en installation ändå |
+| | Webbläsarens profil är en sämre plats för en privat nyckel än en fil med strikta rättigheter. Synkas profilen synkas inte tilläggets lokala lagring, men det är lätt att blanda ihop |
+| | WASM-binären från Go blir stor (flera MB), men det är godtagbart för ett tillägg |
+
+**Bedömning:** Tekniskt genomförbart och säkerhetsmässigt försvarbart,
+till skillnad från C. Det är däremot ett separat distributionsspår att
+underhålla. Eftersom undertecknarna kan installera ett program (beslut,
+12) är `docctl` det primära valet. Tillägget kan övervägas i etapp 5 om
+installationen visar sig vara ett verkligt hinder. Arkitekturen behöver
+inga förberedelser utöver de som klienten redan kräver: serverns API för
+att hämta ärenden och ladda upp signaturer, och att `pkg/seal` inte
+använder `os/exec` eller filsystemet i de funktioner som bygger och
+signerar, så att den går att kompilera till WASM. Det sista är värt att
+hålla fast vid redan nu.
+
 ## 8.5 Rekommendation
 
 **B som standard, A som tillval, i samma binär.** `docctl` är klienten:

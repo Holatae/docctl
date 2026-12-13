@@ -26,7 +26,7 @@ rekommendation.
 |---|---|---|
 | B8 | Gin eller `net/http`? | `net/http` |
 | B9 | Godtas Astryx i beta? | Ja, med låst version, ett eget komponentlager och ett beslut efter en prototyp av dokumentvyn. Alternativ om prototypen inte håller: Radix eller React Aria med egen styling |
-| B10 | Ska det lokala läget klara sig utan databas? | Ja |
+| B10 | ~~Ska det lokala läget klara sig utan databas?~~ | **Beslutat:** lokalt läge använder också SQLite, med samma lagring som servern (03 §3.5) |
 
 ## Behövs före etapp 3
 
@@ -53,16 +53,22 @@ rekommendation.
 |---|---|
 | J1 | Hur långt uppfyller konstruktionen kraven i eIDAS art. 26, och vad saknas? |
 | J2 | Vilka typer av handlingar har formkrav som utesluter detta system (till exempel egenhändig underskrift eller kvalificerad underskrift)? |
-| J3 | ÅRL och Bolagsverket: krav på underskrift av årsredovisning för de föreningar som omfattas |
+| J3 | ~~ÅRL, Bolagsverket, banker och liknande~~ **Beslutat:** utanför målet. Mottagare med fasta krav får det de kräver, och docctl arkiverar resultatet (05 §5.8) |
 | J4 | GDPR: rättslig grund för registret och för namn i signerade arkiv som inte kan raderas, och informationsplikt mot den som registrerar en nyckel |
 | J5 | Vilka dokumenterade rutiner (policy, ID-kontroll) som behövs för att bevisvärdet ska bli högt |
 
+## Bekräftade antaganden
+
+- En organisation per instans. **Bekräftat.**
+- Dokumentmängden ryms på en liten VPS (cirka 2 GB RAM, 20 GB lagring).
+  **Bekräftat.** Se dimensioneringen i 03 §3.6.
+- Undertecknarna kan installera ett program (`docctl`) på sin dator.
+  **Bekräftat.** En lösning i webbläsaren är önskvärd om den går att göra
+  säker. Se 08 §8.4b: signering med WASM från servern avråds fortfarande,
+  inget befintligt OpenPGP-tillägg passar, och ett eget docctl-tillägg är
+  möjligt men läggs i etapp 5.
+
 ## Antaganden som bör bekräftas
 
-- En organisation per instans och några tiotal användare per organisation.
-- Dokumentmängden ryms på en vanlig server (gigabyte, inte terabyte).
-- Undertecknarna kan installera ett program (`docctl`) på sin dator.
-  Annars blir offline-underlaget med gpg den enda vägen, och det är
-  svårare för de flesta.
 - Etappordningen i [11-etapper.md](11-etapper.md) stämmer, särskilt att
   säkerhetsrättelserna (etapp 0) kommer före webbgränssnittet.

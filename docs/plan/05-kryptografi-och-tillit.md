@@ -444,10 +444,14 @@ någon med juridisk kompetens:
 2. **Format:** OpenPGP är inget ETSI AdES-format (PAdES, CAdES, XAdES,
    ASiC). Om mottagare kräver ett sådant format krävs en annan lösning.
    Hur detta påverkar bevisvärdet behöver utredas.
-3. **Formkrav:** vilka handlingar som kräver egenhändig underskrift (till
-   exempel vissa fastighetsrättsliga avtal) eller en viss typ av
-   elektronisk underskrift. Det gäller till exempel årsredovisningar för
-   föreningar som omfattas av ÅRL och Bolagsverkets krav vid inlämning.
+3. **Formkrav (avgränsat):** Myndigheter och vissa organisationer, till
+   exempel banker, godtar bara egenhändig underskrift eller vissa
+   specifika signeringstjänster. Systemet kommer aldrig att uppfylla deras
+   krav, och det är **inte ett mål** (beslut, 12 J3). Sådana handlingar
+   skrivs under på det sätt mottagaren kräver. En skanning eller den
+   signerade filen kan sedan arkiveras i docctl med en arkivattestering.
+   Det som återstår att utreda är bara vilka *interna* handlingstyper i en
+   förening som har formkrav, till exempel enligt stadgarna.
 4. **eIDAS 2** (förordning 2024/1183) och EU:s digitala identitetsplånbok:
    om och hur plånboken på sikt kan ersätta den fysiska
    identitetskontrollen.
