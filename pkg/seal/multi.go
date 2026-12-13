@@ -464,6 +464,11 @@ type SignerStatus struct {
 	// Warnings är förhållanden som inte gör signaturen ogiltig men som bör
 	// visas, t.ex. att nyckeln har återkallats efter signeringen.
 	Warnings []string
+
+	// check är kontrollen som Problem underkänner.
+	check CheckID
+	// laterRevocation beskriver en mjuk återkallelse efter signeringen.
+	laterRevocation string
 }
 
 // Status är signeringsstatus för ett arkiv med flera signerare.
@@ -529,6 +534,7 @@ func checkSigner(fsys fs.FS, manifest []byte, entry SignerEntry, keyring openpgp
 		return s, nil
 	}
 	s.State = SignerInvalid
+	s.check = CheckSignature
 	if err != nil {
 		s.Problem = fmt.Sprintf("signaturen kunde inte läsas: %v", err)
 		return s, nil
@@ -547,10 +553,12 @@ func checkSigner(fsys fs.FS, manifest []byte, entry SignerEntry, keyring openpgp
 	}
 	if err != nil {
 		s.Problem = describeSignatureError(err)
+		s.check = signatureErrorCheck(err)
 		return s, key
 	}
 	if res.LaterRevocation != nil {
-		s.Warnings = append(s.Warnings, laterRevocationWarning(entry.Name, res))
+		s.laterRevocation = laterRevocationWarning(entry.Name, res)
+		s.Warnings = append(s.Warnings, s.laterRevocation)
 	}
 	if got := fingerprintOf(key); got != entry.Fingerprint {
 		s.Problem = fmt.Sprintf("signaturen är gjord med nyckeln %s, inte med %s", got, entry.Fingerprint)

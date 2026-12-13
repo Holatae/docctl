@@ -42,8 +42,26 @@ func TestDoVerifyWithoutFingerprintWarns(t *testing.T) {
 	if err := DoVerify(arkivDir, VerifyOptions{}, &out); err != nil {
 		t.Fatalf("DoVerify: %v", err)
 	}
-	if !strings.Contains(out.String(), "FÖRBEHÅLL") {
+	if !strings.Contains(out.String(), "KAN INTE FASTSTÄLLAS") || !strings.Contains(out.String(), "--fingerprint") {
 		t.Errorf("Rapporten varnar inte för saknad betrodd källa:\n%s", out.String())
+	}
+	out.Reset()
+	err := DoVerify(arkivDir, VerifyOptions{Strict: true}, &out)
+	if !errors.Is(err, ErrVerificationIndeterminate) {
+		t.Fatalf("DoVerify med Strict = %v, förväntade ErrVerificationIndeterminate", err)
+	}
+}
+
+func TestDoVerifyStrictTrusted(t *testing.T) {
+	_, arkivDir, fp := sealedArchive(t, map[string]string{"a.pdf": "a"})
+	var out bytes.Buffer
+	if err := DoVerify(arkivDir, VerifyOptions{Fingerprints: []string{fp}, Strict: true}, &out); err != nil {
+		t.Fatalf("DoVerify: %v\n%s", err, out.String())
+	}
+	for _, want := range []string{"✅ Dokumentintegritet", "✅ Signatur", "✅ Signerarens identitet", "❔ Tidsbevis"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("rapporten saknar %q:\n%s", want, out.String())
+		}
 	}
 }
 
@@ -57,7 +75,7 @@ func TestDoVerifyModified(t *testing.T) {
 	if !errors.Is(err, ErrVerificationFailed) {
 		t.Fatalf("DoVerify = %v, förväntade ErrVerificationFailed", err)
 	}
-	if !strings.Contains(out.String(), "Ändrad: a.pdf") || !strings.Contains(out.String(), "UNDERKÄNT") {
+	if !strings.Contains(out.String(), "ändrad: a.pdf") || !strings.Contains(out.String(), "UNDERKÄNT") {
 		t.Errorf("Rapporten visar inte den ändrade filen:\n%s", out.String())
 	}
 }

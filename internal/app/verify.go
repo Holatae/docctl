@@ -20,14 +20,24 @@ type VerifyOptions struct {
 	KeyringPath string
 	// OTS kontrollerar OpenTimestamps-stämpeln om ots finns.
 	OTS bool
+	// Strict kräver att resultatet är godkänt. Utan Strict godtas ett
+	// oförändrat och korrekt signerat arkiv även när signeraren inte är
+	// kontrollerad mot en betrodd källa.
+	Strict bool
 }
 
 // ErrVerificationFailed returneras av DoVerify när arkivet inte godkänns.
 var ErrVerificationFailed = errors.New("❌ Verifieringen misslyckades")
 
+// ErrVerificationIndeterminate returneras av DoVerify med Strict när
+// resultatet inte kan fastställas, t.ex. för att signeraren inte är
+// kontrollerad mot en betrodd källa.
+var ErrVerificationIndeterminate = errors.New("❔ Verifieringen kunde inte fastställas och --strict kräver ett godkänt resultat")
+
 // DoVerify verifierar ett förseglat arkiv och skriver en rapport till w.
 // path kan vara arkivmappen, ett ZIP-arkiv, källor-mappen eller mötesmappen.
-// Ett fel returneras om arkivet inte godkänns.
+// ErrVerificationFailed returneras om arkivet inte godkänns, och med
+// opts.Strict ErrVerificationIndeterminate om resultatet inte kan fastställas.
 func DoVerify(path string, opts VerifyOptions, w io.Writer) error {
 	target, err := resolveArchive(path)
 	if err != nil {
@@ -53,6 +63,9 @@ func DoVerify(path string, opts VerifyOptions, w io.Writer) error {
 	printReport(w, report)
 	if !report.OK() {
 		return ErrVerificationFailed
+	}
+	if opts.Strict && report.Outcome() != seal.OutcomePassed {
+		return ErrVerificationIndeterminate
 	}
 	return nil
 }
@@ -106,26 +119,87 @@ func FormatFingerprint(fp string) string {
 	return strings.Join(groups, " ")
 }
 
+// checkLabels är kontrollernas namn i rapporten.
+var checkLabels = map[seal.CheckID]string{
+	seal.CheckIntegrity:    "Dokumentintegritet",
+	seal.CheckSignature:    "Signatur",
+	seal.CheckKey:          "Nyckelns giltighet",
+	seal.CheckIdentity:     "Signerarens identitet",
+	seal.CheckRequirements: "Alla har signerat",
+	seal.CheckTimestamp:    "Tidsbevis",
+}
+
+func outcomeIcon(o seal.Outcome) string {
+	switch o {
+	case seal.OutcomePassed:
+		return "✅"
+	case seal.OutcomeFailed:
+		return "❌"
+	}
+	return "❔"
+}
+
 func printReport(w io.Writer, r *seal.Report) {
 	p := func(format string, args ...any) { _, _ = fmt.Fprintf(w, format+"\n", args...) }
 
 	p("🔍 Verifierar %s", r.Source)
+
 	p("")
-	p("Signatur")
-	if r.SignatureValid {
-		p("  ✅ Giltig signatur, skapad %s", r.SignedAt.Format(time.RFC3339))
-	} else {
-		p("  ❌ Signaturen kunde inte godkännas")
-	}
-	if r.SignerFingerprint != "" {
-		p("  Signerare: %s", FormatFingerprint(r.SignerFingerprint))
-		for _, id := range r.SignerIdentities {
-			p("             %s", id)
+	p("Kontroller")
+	shown := map[string]bool{}
+	for _, c := range r.Checks {
+		label := checkLabels[c.ID]
+		detail := ""
+		switch {
+		case c.ID == seal.CheckIntegrity && c.Outcome == seal.OutcomePassed:
+			detail = fmt.Sprintf("%d filer stämmer med manifestet", r.FilesOK)
+		case c.ID == seal.CheckSignature && c.Outcome == seal.OutcomePassed && !r.SignedAt.IsZero():
+			detail = "skapad " + r.SignedAt.Format(time.RFC3339)
 		}
-		if r.Trusted {
-			p("  ✅ Signeraren matchar en betrodd nyckel")
+		if detail != "" {
+			p("  %s %-22s %s", outcomeIcon(c.Outcome), label, detail)
 		} else {
-			p("  ⚠️  Signeraren är inte kontrollerad mot en betrodd källa")
+			p("  %s %s", outcomeIcon(c.Outcome), label)
+		}
+		for _, reason := range c.Reasons {
+			shown[reason] = true
+			p("       %s", reason)
+		}
+	}
+	// Fel som inte hör till någon kontroll ska ändå synas.
+	var other []string
+	for _, msg := range r.Problems {
+		if !shown[msg] {
+			other = append(other, msg)
+		}
+	}
+	if len(other) > 0 {
+		p("")
+		p("Övriga fel")
+		for _, msg := range other {
+			p("  ❌ %s", msg)
+		}
+	}
+
+	if r.SignerFingerprint != "" {
+		p("")
+		p("Signerare")
+		p("  %s", FormatFingerprint(r.SignerFingerprint))
+		for _, id := range r.SignerIdentities {
+			p("  %s", id)
+		}
+	}
+	if len(r.Signers) > 0 {
+		p("")
+		p("Signerare")
+		for _, s := range r.Signers {
+			state := string(s.State)
+			if s.State == seal.SignerSigned {
+				state += " " + s.SignedAt.Format(time.RFC3339)
+			}
+			p("  %s (%s): %s", s.Name, s.Role, state)
+			p("    %s", FormatFingerprint(s.Fingerprint))
+			p("    Tidsbevis: %s", s.Timestamp)
 		}
 	}
 
@@ -150,34 +224,14 @@ func printReport(w io.Writer, r *seal.Report) {
 		}
 	}
 
-	p("")
-	p("Filer")
-	p("  ✅ %d filer stämmer med manifestet", r.FilesOK)
-	for _, f := range r.Modified {
-		p("  ❌ Ändrad: %s", f)
-	}
-	for _, f := range r.Missing {
-		p("  ❌ Saknas: %s", f)
-	}
-	for _, f := range r.Unexpected {
-		p("  ❌ Finns inte i manifestet: %s", f)
-	}
-
-	p("")
-	p("Tidsstämpel (OpenTimestamps): %s", r.Timestamp)
 	if r.TimestampInfo != "" && r.Timestamp == seal.TimestampVerified {
+		p("")
+		p("Tidsbevis (OpenTimestamps)")
 		for _, line := range strings.Split(r.TimestampInfo, "\n") {
 			p("  %s", line)
 		}
 	}
 
-	if len(r.Problems) > 0 {
-		p("")
-		p("Fel")
-		for _, msg := range r.Problems {
-			p("  ❌ %s", msg)
-		}
-	}
 	if len(r.Warnings) > 0 {
 		p("")
 		p("Varningar")
@@ -187,14 +241,25 @@ func printReport(w io.Writer, r *seal.Report) {
 	}
 
 	p("")
-	switch {
-	case !r.OK():
-		p("❌ UNDERKÄNT: arkivet är ändrat eller signaturen är ogiltig.")
-	case r.Trusted:
-		p("✅ GODKÄNT: arkivet är oförändrat och signerat av en betrodd nyckel.")
+	switch r.Outcome() {
+	case seal.OutcomePassed:
+		p("✅ GODKÄNT: arkivet är oförändrat och signerat av betrodda nycklar.")
+	case seal.OutcomeFailed:
+		p("❌ UNDERKÄNT: minst en kontroll visar att arkivet är ändrat eller att en")
+		p("   signatur eller nyckel inte är giltig.")
 	default:
-		p("⚠️  GODKÄNT MED FÖRBEHÅLL: arkivet är oförändrat sedan signeringen, men")
-		p("   signeraren är inte kontrollerad. Ange --fingerprint med fingeravtrycket")
-		p("   från nyckelkontraktet, eller --keyring med betrodda nycklar.")
+		p("❔ KAN INTE FASTSTÄLLAS: inget fel hittades, men underlaget räcker inte för")
+		p("   att godkänna arkivet.")
+		if c, ok := r.Check(seal.CheckRequirements); ok && c.Outcome != seal.OutcomePassed {
+			p("   Alla signerare har inte signerat än.")
+		}
+		if c, ok := r.Check(seal.CheckIdentity); ok && c.Outcome == seal.OutcomeIndeterminate && r.OK() {
+			p("   Ange --fingerprint med fingeravtrycket från nyckelkontraktet, eller")
+			p("   --keyring med betrodda nycklar.")
+		}
+		if c, ok := r.Check(seal.CheckKey); ok && c.Outcome == seal.OutcomeIndeterminate && r.OK() {
+			p("   Nyckeln har återkallats efter signeringen. Ett tidsbevis från före")
+			p("   återkallelsen behövs för att bekräfta när signaturen skapades.")
+		}
 	}
 }
