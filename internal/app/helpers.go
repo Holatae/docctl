@@ -427,7 +427,7 @@ func CreateProtokoll(cwd string, orgId string, body string, date string) error {
 		}
 	}
 
-	standardText := fmt.Sprintf("---\ntyp: protokoll\ntitle: Protokoll %s\ndatum: %s\ntid: 18:00\nplats: Föreningslokalen\nordforande: Namn Namnsson\nsekreterare: Namn Namnsson\njusterare:\n  - Justerare 1\n---\n\n## Mötets öppnande\n", body, date)
+	standardText := fmt.Sprintf("---\ntyp: protokoll\ntitle: %q\ndatum: %s\ntid: 18:00\nplats: Föreningslokalen\nordforande: Namn Namnsson\nsekreterare: Namn Namnsson\njusterare:\n  - Justerare 1\n---\n\n## Mötets öppnande\n", "Protokoll "+body, date)
 
 	if err := os.MkdirAll(filepath.Join(basePath, "bilagor"), os.ModePerm); err != nil {
 		return fmt.Errorf("could not create directories: %w", err)
@@ -508,9 +508,9 @@ func createGoverningDocument(baseDir string, category string, docName string, do
 
 	var standardText string
 	if docTyp == "generisk" {
-		standardText = fmt.Sprintf("---\ntyp: generisk\ntitle: %s\n---\n\n## Syfte\nSyftet med detta dokument är...\n", docName)
+		standardText = fmt.Sprintf("---\ntyp: generisk\ntitle: %q\n---\n\n## Syfte\nSyftet med detta dokument är...\n", docName)
 	} else {
-		standardText = fmt.Sprintf("---\ntyp: %s\ntitle: %s\nversion: 1.0\nantagen: ÅÅÅÅ-MM-DD av Styrelsen\n---\n\n## Syfte\nSyftet med detta dokument är...\n", docTyp, docName)
+		standardText = fmt.Sprintf("---\ntyp: %s\ntitle: %q\nversion: 1.0\nantagen: ÅÅÅÅ-MM-DD av Styrelsen\n---\n\n## Syfte\nSyftet med detta dokument är...\n", docTyp, docName)
 	}
 	mdPath := filepath.Join(baseDir, safeCategory, safeDocName, "källor", "document.md")
 
